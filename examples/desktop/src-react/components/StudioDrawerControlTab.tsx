@@ -1,4 +1,5 @@
 import clsx from 'clsx';
+import { Check, Cpu, Monitor, ToggleLeft } from 'lucide-react';
 
 import styles from '../features/player/Drawer.module.css';
 import type { CoordinateMappingResult, SelectedTimelineItem } from './StudioDrawer';
@@ -52,16 +53,19 @@ export function StudioDrawerControlTab({
           <div className={styles.badges}>
             {controlType ? (
               <span className={styles.badge} title="控件类型">
-                🔘 {controlType}
+                <ToggleLeft size={12} aria-hidden="true" />
+                <span>{controlType}</span>
               </span>
             ) : null}
             {frameworkId ? (
               <span className={styles.badge} title="界面框架">
-                🧩 {frameworkId}
+                <Cpu size={12} aria-hidden="true" />
+                <span>{frameworkId}</span>
               </span>
             ) : null}
             <span className={styles.badge} title="所属进程">
-              💻 {processName}
+              <Monitor size={12} aria-hidden="true" />
+              <span>{processName}</span>
             </span>
           </div>
         </div>
@@ -76,7 +80,7 @@ export function StudioDrawerControlTab({
                 onClick={() => onCopyText('name', '控件名称', controlName)}
                 title="复制控件名称"
               >
-                {copiedKey === 'name' ? '✓ 已复制' : '复制'}
+                {copiedKey === 'name' ? <><Check size={12} aria-hidden="true" /> 已复制</> : '复制'}
               </button>
             ) : null}
           </div>
@@ -93,7 +97,7 @@ export function StudioDrawerControlTab({
                 onClick={() => onCopyText('autoId', 'AutomationId', automationId)}
                 title="复制 AutomationId"
               >
-                {copiedKey === 'autoId' ? '✓ 已复制' : '复制'}
+                {copiedKey === 'autoId' ? <><Check size={12} aria-hidden="true" /> 已复制</> : '复制'}
               </button>
             ) : null}
           </div>
@@ -112,7 +116,7 @@ export function StudioDrawerControlTab({
                 onClick={() => onCopyText('class', '类名', className)}
                 title="复制类名"
               >
-                {copiedKey === 'class' ? '✓ 已复制' : '复制'}
+                {copiedKey === 'class' ? <><Check size={12} aria-hidden="true" /> 已复制</> : '复制'}
               </button>
             ) : null}
           </div>
@@ -131,7 +135,7 @@ export function StudioDrawerControlTab({
                 onClick={() => onCopyText('rect', '边界矩形', boundingRectDisplay)}
                 title="复制边界矩形"
               >
-                {copiedKey === 'rect' ? '✓ 已复制' : '复制'}
+                {copiedKey === 'rect' ? <><Check size={12} aria-hidden="true" /> 已复制</> : '复制'}
               </button>
             ) : null}
           </div>
@@ -152,7 +156,7 @@ export function StudioDrawerControlTab({
                 onClick={() => onCopyText('coord', '操作坐标', coordinateDisplay)}
                 title="复制操作坐标"
               >
-                {copiedKey === 'coord' ? '✓ 已复制' : '复制'}
+                {copiedKey === 'coord' ? <><Check size={12} aria-hidden="true" /> 已复制</> : '复制'}
               </button>
             ) : null}
           </div>

@@ -841,6 +841,10 @@ function testFloatingToolbarHasStatusAndExport(): void {
   assert.match(html, /beginDrag/);
   assert.match(html, /moveFloatingToolbar/);
   assert.match(html, /toast-status-banner/);
+  assert.match(html, /api && api\.onShortcutStatus/);
+  assert.match(html, /tone === 'warning' \|\| tone === 'error'/);
+  assert.match(html, /applyPresentation\(visualState, false\)/);
+  assert.match(html, /flashStatus\(status\.body, 4200\)/);
   assert.match(html, /\.island\[data-collapsed="true"\] \.toast-status-banner \{[\s\S]*display:\s*none !important;/);
   assert.match(html, /\.island\[data-collapsed="true"\] \.island-progress-hairline \{[\s\S]*left:\s*17px;\s*right:\s*17px;/);
   assert.doesNotMatch(html, /hairlineShimmer/);

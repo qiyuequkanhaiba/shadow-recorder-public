@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, statfsSync } from 'node:fs';
 import path from 'node:path';
 
 import { deriveInternalMaxSteps } from '../types/recording-defaults';
@@ -506,13 +506,21 @@ export function stopRecording(): void {
 export function diskFreeBytes(targetPath: string): number | null {
   try {
     const binding = getBinding() as any;
-    if (typeof binding.diskFreeBytes !== 'function') {
-      return null;
+    if (typeof binding.diskFreeBytes === 'function') {
+      const value = binding.diskFreeBytes(targetPath);
+      if (typeof value === 'number' && Number.isFinite(value)) {
+        return value;
+      }
     }
-    const value = binding.diskFreeBytes(targetPath);
-    return typeof value === 'number' && Number.isFinite(value) ? value : null;
   } catch (error) {
-    console.warn('[disk-space] failed to read free bytes', error);
+    console.warn('[disk-space] native free bytes check failed', error);
+  }
+  try {
+    const probe = existsSync(targetPath) ? targetPath : path.dirname(targetPath);
+    const stats = statfsSync(probe);
+    const free = Number(stats.bavail) * Number(stats.bsize);
+    return Number.isFinite(free) && free >= 0 ? free : null;
+  } catch {
     return null;
   }
 }
@@ -1115,7 +1123,7 @@ export type ScreenshotCaptureRequest = {
   width: number;
   height: number;
   privacyEnabled: boolean;
-  masks: Array<{ x: number; y: number; width: number; height: number }>;
+  masks: Array<{ x: number; y: number; width: number; height: number; enabled?: boolean; displayId?: string }>;
 };
 
 export function captureScreenshot(request: ScreenshotCaptureRequest): {
@@ -1192,12 +1200,16 @@ export function setRecorderConfig(config: ReqCaseShadowRecorderConfig): void {
     streamPayload: config.streamPayload,
     captureReuseEnabled: config.captureReuseEnabled,
     privacyEnabled: config.privacyEnabled,
+    excludedWindowTitleKeywords: config.excludedWindowTitleKeywords,
+    excludedProcessNames: config.excludedProcessNames,
     maskRegions: (config.maskRegions ?? []).map((region) => ({
       x: region.x,
       y: region.y,
       width: region.width,
       height: region.height,
       label: region.label ?? '',
+      enabled: region.enabled !== false,
+      displayId: region.displayId,
     })),
     defectEvidenceEnabled: config.defectEvidenceEnabled ?? semanticRecordingEnabled,
     semanticRecordingEnabled,
@@ -1207,6 +1219,10 @@ export function setRecorderConfig(config: ReqCaseShadowRecorderConfig): void {
     semanticPlaintextInputEnabled: config.semanticPlaintextInputEnabled,
     defectPreWindowSeconds: config.defectPreWindowSeconds,
     defectPostWindowSeconds: config.defectPostWindowSeconds,
+    audioCaptureEnabled: config.audioCaptureEnabled,
+    systemAudioEnabled: config.systemAudioEnabled,
+    microphoneCaptureEnabled: config.microphoneCaptureEnabled,
+    microphoneDeviceName: config.microphoneDeviceName,
   });
 }
 
@@ -1359,6 +1375,8 @@ export function buildRuntimeHealthSnapshot(input: {
   config: ReqCaseShadowRecorderConfig;
   metrics: ReqCaseShadowRecorderMetrics;
   resourceUsage?: ReqCaseShadowRecorderResourceUsage | null;
+  diskFreeBytes?: number | null;
+  diskLowWarning?: boolean;
 }): ReqCaseShadowRecorderRuntimeHealth {
   return {
     recording: input.recording,
@@ -1372,6 +1390,8 @@ export function buildRuntimeHealthSnapshot(input: {
     dirtyRectSupported: input.metrics.dirtyRectSupported,
     metrics: input.metrics,
     resourceUsage: input.resourceUsage ?? null,
+    diskFreeBytes: input.diskFreeBytes ?? null,
+    diskLowWarning: Boolean(input.diskLowWarning),
   };
 }
 
@@ -1381,11 +1401,14 @@ export function markTestDefect(input?: {
   note?: string;
   expected?: string;
   actual?: string;
+  severity?: string;
   markedAtMs?: number;
   preWindowSeconds?: number;
   postWindowSeconds?: number;
 }): {
   event: any;
+  defectId?: string;
+  severity?: string;
   markedAtMs: number;
   windowStartMs: number;
   windowEndMs: number;
@@ -1401,6 +1424,14 @@ export function markTestDefect(input?: {
     throw new Error('markTestDefect is unavailable in native binding');
   }
   return binding.markTestDefect(input);
+}
+
+export function deleteTestDefectMarkRange(sessionId: string, defectId: string): number {
+  const binding = getBinding() as any;
+  if (typeof binding.deleteTestDefectMarkRange !== 'function') {
+    throw new Error('deleteTestDefectMarkRange is unavailable in native binding');
+  }
+  return Number(binding.deleteTestDefectMarkRange(sessionId, defectId) ?? 0);
 }
 
 export function getTestSessionSteps(

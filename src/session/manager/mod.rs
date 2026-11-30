@@ -555,6 +555,8 @@ impl SessionManager {
         let note = normalize_optional_string(input.note.clone());
         let expected = normalize_optional_string(input.expected.clone());
         let actual = normalize_optional_string(input.actual.clone());
+        let severity = normalize_optional_string(input.severity.clone())
+            .or_else(|| Some("major".to_string()));
         let requested_session_id = input
             .session_id
             .as_ref()
@@ -582,11 +584,6 @@ impl SessionManager {
                     post_window_seconds,
                 );
                 active.updated_at_ms = active.updated_at_ms.max(marked_at_ms);
-                active.protected_ranges.push(ProtectedTimeRange {
-                    start_ms: window_start_ms,
-                    end_ms: window_end_ms,
-                    label: note.clone(),
-                });
                 let event = TestSessionEventRecord::new_defect_mark(
                     self.next_event_id(marked_at_ms),
                     active.session_id.clone(),
@@ -597,6 +594,13 @@ impl SessionManager {
                     window_start_ms,
                     window_end_ms,
                 );
+                active.protected_ranges.push(ProtectedTimeRange {
+                    start_ms: window_start_ms,
+                    end_ms: window_end_ms,
+                    label: note.clone(),
+                    defect_id: Some(event.event_id.clone()),
+                    severity: severity.clone(),
+                });
                 append_event_to_storage(active, &event)?;
                 persist_manifest(active)?;
                 let session_id = active.session_id.clone();
@@ -624,11 +628,6 @@ impl SessionManager {
                     post_window_seconds,
                 );
                 record.updated_at_ms = record.updated_at_ms.max(marked_at_ms);
-                record.protected_ranges.push(ProtectedTimeRange {
-                    start_ms: window_start_ms,
-                    end_ms: window_end_ms,
-                    label: note.clone(),
-                });
                 let event = TestSessionEventRecord::new_defect_mark(
                     self.next_event_id(marked_at_ms),
                     record.session_id.clone(),
@@ -639,6 +638,13 @@ impl SessionManager {
                     window_start_ms,
                     window_end_ms,
                 );
+                record.protected_ranges.push(ProtectedTimeRange {
+                    start_ms: window_start_ms,
+                    end_ms: window_end_ms,
+                    label: note.clone(),
+                    defect_id: Some(event.event_id.clone()),
+                    severity: severity.clone(),
+                });
                 append_event_to_storage(record, &event)?;
                 persist_manifest(record)?;
                 let session_id = record.session_id.clone();
@@ -661,8 +667,11 @@ impl SessionManager {
             })
             .count();
 
+        let defect_id = Some(event.event_id.clone());
         Ok(TestSessionDefectMarkRecord {
             event,
+            defect_id,
+            severity,
             marked_at_ms,
             window_start_ms,
             window_end_ms,
@@ -2171,6 +2180,74 @@ impl SessionManager {
 
     #[cfg(test)]
     fn set_video_runtime_session(&self, _record: &TestSessionRecord) {}
+
+    /// Remove a defect mark range by defect_id while keeping overlapping ranges
+    /// from any remaining defect marks protected via union recomputation.
+    pub fn delete_defect_mark_protected_range(
+        &self,
+        session_id: &str,
+        defect_id: &str,
+    ) -> Result<Vec<ProtectedTimeRange>, SessionError> {
+        let mut state = self.state.lock().map_err(|_| SessionError::LockPoisoned)?;
+        let target_record = if state
+            .active
+            .as_ref()
+            .is_some_and(|active| active.session_id == session_id)
+        {
+            state.active.as_mut()
+        } else {
+            state
+                .history
+                .iter_mut()
+                .find(|record| record.session_id == session_id)
+        };
+        let Some(record) = target_record else {
+            return Err(SessionError::SessionNotFound(session_id.to_string()));
+        };
+        record
+            .protected_ranges
+            .retain(|range| range.defect_id.as_deref() != Some(defect_id));
+        record.protected_ranges = recompute_protected_ranges_union(&record.protected_ranges);
+        record.updated_at_ms = record.updated_at_ms.max(now_timestamp_ms());
+        persist_manifest(record)?;
+        let updated = record.protected_ranges.clone();
+        let active_clone = if state
+            .active
+            .as_ref()
+            .is_some_and(|active| active.session_id == session_id)
+        {
+            state.active.clone()
+        } else {
+            None
+        };
+        drop(state);
+        if let Some(ref active_record) = active_clone {
+            self.set_video_runtime_session(active_record);
+        }
+        Ok(updated)
+    }
+}
+
+pub fn recompute_protected_ranges_union(
+    ranges: &[ProtectedTimeRange],
+) -> Vec<ProtectedTimeRange> {
+    let mut sorted = ranges
+        .iter()
+        .filter(|range| range.end_ms >= range.start_ms)
+        .cloned()
+        .collect::<Vec<_>>();
+    sorted.sort_by_key(|range| (range.start_ms, range.end_ms));
+
+    let mut merged: Vec<ProtectedTimeRange> = Vec::new();
+    for range in sorted {
+        match merged.last_mut() {
+            Some(prev) if range.start_ms <= prev.end_ms => {
+                prev.end_ms = prev.end_ms.max(range.end_ms);
+            }
+            _ => merged.push(range),
+        }
+    }
+    merged
 }
 
 impl Default for SessionManager {

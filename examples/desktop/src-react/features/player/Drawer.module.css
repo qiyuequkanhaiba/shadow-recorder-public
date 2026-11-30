@@ -390,6 +390,24 @@
   color: var(--text-muted);
 }
 
+.stepItemBtn {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tabBtn,
+.badge,
+.stepTag,
+.stepOutcome,
+.windowPill,
+.copyBtn,
+.stepCopyBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .stepHint {
   max-width: 168px;
   overflow: hidden;

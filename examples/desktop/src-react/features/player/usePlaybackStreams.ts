@@ -43,7 +43,10 @@ export function usePlaybackStreams(input: {
   }, [recentSegments]);
 
   const playableMatchedSegments = useMemo(() => {
-    return matchedSegments.filter((segment) => segment.isPlayable && !!segment.playbackUrl);
+    return matchedSegments
+      .filter((segment) => segment.isPlayable && !!segment.playbackUrl)
+      .slice()
+      .sort((left, right) => left.startedAtMs - right.startedAtMs);
   }, [matchedSegments]);
 
   const preferredStreamId = useMemo(() => {

@@ -1,8 +1,10 @@
 import clsx from 'clsx';
+import { Check, Copy } from 'lucide-react';
 
 import styles from '../features/player/Drawer.module.css';
 import type { TestSessionTimelineEvent } from '../../types/contracts';
 import type { TestSessionOperationRecord } from '../../types/operation-contracts';
+import { ActionKindIcon, OutcomeStatusIcon } from '../ui/icons';
 import type { SemanticStepRow } from './StudioDrawer';
 
 const toneClass = {
@@ -21,9 +23,10 @@ export type StudioDrawerStepsTabProps = {
   onCopyText: (key: string, label: string, text?: string | null) => void;
   formatDateTime: (timestampMs?: number) => string;
   isUserOperationEvent: (event: TestSessionTimelineEvent) => boolean;
-  getActionKindMeta: (kind?: string) => { icon: string; label: string };
-  getOutcomeChip: (status?: string) => { tone: string; label: string } | null;
+  getActionKindMeta: (kind?: string) => { kind: string; label: string };
+  getOutcomeChip: (status?: string) => { status: string; tone: string; label: string } | null;
   getPrecisionBadge: (level?: string) => string | null;
+  onSelectStep?: (occurredAtMs: number, source: SemanticStepRow | TestSessionTimelineEvent) => void;
 };
 
 export function StudioDrawerStepsTab({
@@ -37,6 +40,7 @@ export function StudioDrawerStepsTab({
   getActionKindMeta,
   getOutcomeChip,
   getPrecisionBadge,
+  onSelectStep,
 }: StudioDrawerStepsTabProps) {
   const userEvents = timelineEvents.filter(isUserOperationEvent);
 
@@ -57,16 +61,30 @@ export function StudioDrawerStepsTab({
             const copyKey = `step_${step.stepId || idx}`;
 
             return (
-              <div key={step.stepId || idx} className={styles.stepItem}>
+              <div
+                key={step.stepId || idx}
+                role={onSelectStep ? 'button' : undefined}
+                tabIndex={onSelectStep ? 0 : undefined}
+                className={clsx(styles.stepItem, onSelectStep && styles.stepItemBtn)}
+                onClick={() => onSelectStep?.(step.startedAtMs, step)}
+                onKeyDown={(e) => {
+                  if (onSelectStep && e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault();
+                    onSelectStep(step.startedAtMs, step);
+                  }
+                }}
+              >
                 <span className={styles.stepIdx}>{idx + 1}</span>
                 <div className={styles.stepCopy}>
                   <div className={styles.stepTopLine}>
                     <span className={styles.stepTag}>
-                      {actionMeta.icon} {actionMeta.label}
+                      <ActionKindIcon kind={actionMeta.kind} size={11} />
+                      <span>{actionMeta.label}</span>
                     </span>
                     {outcome ? (
                       <span className={clsx(styles.stepOutcome, toneClass[outcome.tone as keyof typeof toneClass])}>
-                        {outcome.label}
+                        <OutcomeStatusIcon status={outcome.status} size={11} />
+                        <span>{outcome.label}</span>
                       </span>
                     ) : null}
                     {precision ? (
@@ -77,14 +95,18 @@ export function StudioDrawerStepsTab({
                     <button
                       type="button"
                       className={styles.stepCopyBtn}
-                      onClick={() => onCopyText(
-                        copyKey,
-                        `步骤 ${idx + 1}`,
-                        `${step.title}${step.windowTitle ? ` (${step.windowTitle})` : ''}`,
-                      )}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCopyText(
+                          copyKey,
+                          `步骤 ${idx + 1}`,
+                          `${step.title}${step.windowTitle ? ` (${step.windowTitle})` : ''}`,
+                        );
+                      }}
                       title="复制步骤描述"
+                      aria-label={`复制步骤 ${idx + 1} 描述`}
                     >
-                      {copiedKey === copyKey ? '✓' : '📋'}
+                      {copiedKey === copyKey ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
                     </button>
                   </div>
                   <strong className={styles.stepTitle}>{step.title}</strong>
@@ -116,24 +138,41 @@ export function StudioDrawerStepsTab({
             const actionMeta = getActionKindMeta(event.action || event.eventType);
             const copyKey = `ev_${event.eventId || idx}`;
             return (
-              <div key={event.eventId || idx} className={styles.stepItem}>
+              <div
+                key={event.eventId || idx}
+                role={onSelectStep ? 'button' : undefined}
+                tabIndex={onSelectStep ? 0 : undefined}
+                className={clsx(styles.stepItem, onSelectStep && styles.stepItemBtn)}
+                onClick={() => onSelectStep?.(event.occurredAtMs, event)}
+                onKeyDown={(e) => {
+                  if (onSelectStep && e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+                    e.preventDefault();
+                    onSelectStep(event.occurredAtMs, event);
+                  }
+                }}
+              >
                 <span className={styles.stepIdx}>{idx + 1}</span>
                 <div className={styles.stepCopy}>
                   <div className={styles.stepTopLine}>
                     <span className={styles.stepTag}>
-                      {actionMeta.icon} {actionMeta.label}
+                      <ActionKindIcon kind={actionMeta.kind} size={11} />
+                      <span>{actionMeta.label}</span>
                     </span>
                     <button
                       type="button"
                       className={styles.stepCopyBtn}
-                      onClick={() => onCopyText(
-                        copyKey,
-                        `步骤 ${idx + 1}`,
-                        event.action || event.title || event.message || '用户操作',
-                      )}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCopyText(
+                          copyKey,
+                          `步骤 ${idx + 1}`,
+                          event.action || event.title || event.message || '用户操作',
+                        );
+                      }}
                       title="复制步骤描述"
+                      aria-label={`复制步骤 ${idx + 1} 描述`}
                     >
-                      {copiedKey === copyKey ? '✓' : '📋'}
+                      {copiedKey === copyKey ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
                     </button>
                   </div>
                   <strong className={styles.stepTitle}>

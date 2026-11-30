@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, Dispatch, SetStateAction } from 'react';
 import clsx from 'clsx';
 import {
@@ -17,7 +17,7 @@ import type {
   TestSessionDisplayTarget,
 } from '../../../types/contracts';
 import type { VideoEncoderSummary } from '../../lib/video-encoder-summary';
-import { Button } from '../../ui';
+import { Button, ConfirmDialog } from '../../ui';
 import { DefectEvidenceSettingsPanel } from '../evidence/DefectEvidenceSettingsPanel';
 import { PrivacySettingsPanel } from '../privacy/PrivacySettingsPanel';
 import { CaptureSettingsSection } from './CaptureSettingsSection';
@@ -61,6 +61,9 @@ export type SettingsWorkspaceProps = {
   unsavedCount: number;
   onApplyConfig: () => Promise<void>;
   onDiscardConfig: () => void;
+  onRestoreDefaults?: () => void;
+  activeNav?: SettingsNavId;
+  onSelectNav?: (nav: SettingsNavId) => void;
   recommendation: {
     profile: RecorderTuningProfile;
     reason: string;
@@ -69,6 +72,7 @@ export type SettingsWorkspaceProps = {
   autoApplyRecommendedOnStartup: boolean;
   availableDisplays: TestSessionDisplayTarget[];
   displaysLoading: boolean;
+  onRefreshDisplays?: () => void;
   onToggleAutoApply: (event: ChangeEvent<HTMLInputElement>) => Promise<void>;
   onApplyProfile: (profile: RecorderTuningProfile) => Promise<void>;
   busy: boolean;
@@ -78,7 +82,8 @@ export type SettingsWorkspaceProps = {
 };
 
 export function SettingsWorkspace(props: SettingsWorkspaceProps) {
-  const [activeNav, setActiveNav] = useState<SettingsNavId>('recording');
+  const [localNav, setLocalNav] = useState<SettingsNavId>('recording');
+  const [restoreConfirmOpen, setRestoreConfirmOpen] = useState(false);
 
   const {
     config,
@@ -86,11 +91,15 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps) {
     unsavedCount,
     onApplyConfig,
     onDiscardConfig,
+    onRestoreDefaults,
+    activeNav: controlledNav,
+    onSelectNav,
     recommendation,
     profileLabels,
     autoApplyRecommendedOnStartup,
     availableDisplays,
     displaysLoading,
+    onRefreshDisplays,
     onToggleAutoApply,
     onApplyProfile,
     busy,
@@ -98,6 +107,35 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps) {
     applyFeedback,
     encoderSummary,
   } = props;
+
+  const activeNav = controlledNav ?? localNav;
+  const setActiveNav = (nav: SettingsNavId) => {
+    setLocalNav(nav);
+    onSelectNav?.(nav);
+  };
+
+  const applyConfigRef = useRef(onApplyConfig);
+  const canSaveShortcutRef = useRef(unsavedCount > 0 && !busy);
+  useEffect(() => {
+    applyConfigRef.current = onApplyConfig;
+  }, [onApplyConfig]);
+  useEffect(() => {
+    canSaveShortcutRef.current = unsavedCount > 0 && !busy;
+  }, [unsavedCount, busy]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        if (!canSaveShortcutRef.current) return;
+        event.preventDefault();
+        void applyConfigRef.current();
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
 
   return (
     <div data-ui-scope="settings" className={styles.workspace}>
@@ -116,7 +154,7 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps) {
                 className={clsx(styles.navItem, active && styles.navItemActive)}
                 onClick={() => setActiveNav(item.id)}
               >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                <div className={styles.navItemHeader}>
                   <Icon size={14} aria-hidden="true" />
                   <span className={styles.navItemLabel}>{item.label}</span>
                 </div>
@@ -144,6 +182,7 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps) {
               setConfig={setConfig}
               availableDisplays={availableDisplays}
               displaysLoading={displaysLoading}
+              onRefreshDisplays={onRefreshDisplays}
               error={error}
             />
           )}
@@ -194,7 +233,7 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps) {
               <span className={styles.unsavedCount}>有 {unsavedCount} 项未保存</span>
             ) : (
               <span className={styles.unsavedClean}>
-                <Check size={14} style={{ display: 'inline', marginRight: 4 }} />
+                <Check size={14} className={styles.unsavedCheckIcon} aria-hidden="true" />
                 配置已同步
               </span>
             )}
@@ -215,6 +254,16 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps) {
           </div>
 
           <div className={styles.saveBarActions}>
+            {onRestoreDefaults ? (
+              <Button
+                variant="ghost"
+                size="md"
+                disabled={busy}
+                onClick={() => setRestoreConfirmOpen(true)}
+              >
+                恢复默认
+              </Button>
+            ) : null}
             <Button
               variant="ghost"
               size="md"
@@ -240,6 +289,20 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps) {
           </div>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={restoreConfirmOpen}
+        title="恢复默认配置"
+        description="确定将当前草稿重置为默认录制配置吗？在点击“保存并应用配置”前，运行中的已保存配置不会立即被覆盖。"
+        confirmLabel="恢复默认草稿"
+        cancelLabel="取消"
+        busy={busy}
+        onCancel={() => setRestoreConfirmOpen(false)}
+        onConfirm={() => {
+          setRestoreConfirmOpen(false);
+          onRestoreDefaults?.();
+        }}
+      />
     </div>
   );
 }

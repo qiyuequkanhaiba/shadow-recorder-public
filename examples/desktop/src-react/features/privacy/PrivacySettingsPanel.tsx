@@ -1,11 +1,12 @@
-import type { ChangeEvent, Dispatch, SetStateAction } from 'react';
+import { useState, type ChangeEvent, type Dispatch, type SetStateAction } from 'react';
+import { Crosshair, Plus, Trash2 } from 'lucide-react';
 
 import type {
   RecorderConfigPayload,
   RecorderMaskRegionPayload,
 } from '../../../types/contracts';
 import { isSemanticRecordingEnabled } from '../../lib/recorder-page-bindings';
-import { Field, TextareaField } from '../../ui';
+import { Button, Field, NumericField, TextareaField } from '../../ui';
 import styles from '../settings/SettingsSection.module.css';
 
 type PrivacySettingsPanelProps = {
@@ -28,25 +29,33 @@ function formatKeywords(values: string[] | undefined): string {
   return Array.isArray(values) ? values.join('\n') : '';
 }
 
-function normalizeNumberInput(value: string): number {
+function normalizeSignedInt(value: string): number {
   const parsed = Number.parseInt(value, 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  return Number.isFinite(parsed) ? parsed : 0;
 }
 
 function resolveMaskRegion(config: RecorderConfigPayload): RecorderMaskRegionPayload {
   const [region] = Array.isArray(config.maskRegions) ? config.maskRegions : [];
   return {
-    x: Math.max(0, Math.trunc(region?.x ?? 0)),
-    y: Math.max(0, Math.trunc(region?.y ?? 0)),
+    x: Number.isFinite(region?.x) ? Math.trunc(region!.x) : 0,
+    y: Number.isFinite(region?.y) ? Math.trunc(region!.y) : 0,
     width: Math.max(0, Math.trunc(region?.width ?? 0)),
     height: Math.max(0, Math.trunc(region?.height ?? 0)),
     label: region?.label ?? '固定遮罩区域',
+    enabled: region?.enabled !== false,
+    ...(region?.displayId ? { displayId: region.displayId } : {}),
   };
 }
 
 export function PrivacySettingsPanel(props: PrivacySettingsPanelProps) {
   const maskRegion = resolveMaskRegion(props.config);
+  const allMaskRegions = Array.isArray(props.config.maskRegions) ? props.config.maskRegions : [];
   const semanticRecordingEnabled = isSemanticRecordingEnabled(props.config);
+  const [visibleWindows, setVisibleWindows] = useState<
+    Array<{ id: string; windowTitle: string; displayId?: string }>
+  >([]);
+  const [loadingWindows, setLoadingWindows] = useState(false);
+  const [pickingMask, setPickingMask] = useState(false);
 
   function updateKeywords(
     key: 'excludedWindowTitleKeywords' | 'excludedProcessNames',
@@ -60,9 +69,98 @@ export function PrivacySettingsPanel(props: PrivacySettingsPanelProps) {
   }
 
   function updateMaskRegion(nextRegion: RecorderMaskRegionPayload): void {
+    props.setConfig((current) => {
+      const existingRegions = Array.isArray(current.maskRegions) ? current.maskRegions : [];
+      return {
+        ...current,
+        // Preserve secondary mask regions when editing the primary mask inline.
+        maskRegions: [nextRegion, ...existingRegions.slice(1)],
+      };
+    });
+  }
+
+  function updateMaskRegionAt(index: number, patch: Partial<RecorderMaskRegionPayload>): void {
+    props.setConfig((current) => {
+      const existing = Array.isArray(current.maskRegions) ? [...current.maskRegions] : [];
+      const currentItem = existing[index];
+      if (!currentItem) return current;
+      existing[index] = { ...currentItem, ...patch };
+      return { ...current, maskRegions: existing };
+    });
+  }
+
+  function addMaskRegion(): void {
+    props.setConfig((current) => {
+      const existing = Array.isArray(current.maskRegions) ? [...current.maskRegions] : [];
+      existing.push({
+        x: 0,
+        y: 0,
+        width: 320,
+        height: 120,
+        label: `遮罩区域 ${existing.length + 1}`,
+        enabled: true,
+        coordinateSpace: 'virtual_desktop',
+      });
+      return { ...current, maskRegions: existing };
+    });
+  }
+
+  function removeMaskRegionAt(index: number): void {
+    props.setConfig((current) => {
+      const existing = Array.isArray(current.maskRegions) ? current.maskRegions : [];
+      return {
+        ...current,
+        maskRegions: existing.filter((_, idx) => idx !== index),
+      };
+    });
+  }
+
+  async function pickScreenMaskRegion(): Promise<void> {
+    const picker = window.reqcaseShadowRecorder?.pickPrivacyMaskRegion;
+    if (!picker || pickingMask) return;
+    setPickingMask(true);
+    try {
+      const picked = await picker();
+      if (!picked) return;
+      props.setConfig((current) => {
+        const existing = Array.isArray(current.maskRegions) ? [...current.maskRegions] : [];
+        existing.push({
+          ...picked,
+          label: `框选遮罩 ${existing.length + 1}`,
+          enabled: true,
+        });
+        return { ...current, maskRegions: existing };
+      });
+    } finally {
+      setPickingMask(false);
+    }
+  }
+
+  async function refreshVisibleWindows(): Promise<void> {
+    const api = window.reqcaseShadowRecorder?.listVisibleWindows;
+    if (!api) return;
+    setLoadingWindows(true);
+    try {
+      const list = await api();
+      setVisibleWindows(Array.isArray(list) ? list : []);
+    } catch {
+      setVisibleWindows([]);
+    } finally {
+      setLoadingWindows(false);
+    }
+  }
+
+  function toggleExcludedWindowKeyword(title: string): void {
+    const currentList = Array.isArray(props.config.excludedWindowTitleKeywords)
+      ? props.config.excludedWindowTitleKeywords
+      : [];
+    const exists = currentList.includes(title);
+    const nextList = exists
+      ? currentList.filter((item) => item !== title)
+      : [...currentList, title];
     props.setConfig((current) => ({
       ...current,
-      maskRegions: [nextRegion],
+      excludedWindowTitleKeywords: nextList,
     }));
   }
 
@@ -71,7 +169,7 @@ export function PrivacySettingsPanel(props: PrivacySettingsPanelProps) {
     event: ChangeEvent<HTMLInputElement>,
   ): void {
     const nextValue =
-      key === 'label' ? event.target.value : normalizeNumberInput(event.target.value);
+      key === 'label' ? event.target.value : normalizeSignedInt(event.target.value);
     updateMaskRegion({
       ...maskRegion,
       [key]: nextValue,
@@ -155,40 +253,94 @@ export function PrivacySettingsPanel(props: PrivacySettingsPanelProps) {
             onChange={(event) => updateKeywords('excludedWindowTitleKeywords', event)}
           />
         </div>
+
+        <div className={styles.actionRow}>
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={loadingWindows}
+            onClick={() => { void refreshVisibleWindows(); }}
+          >
+            {loadingWindows ? '扫描可见窗口...' : '快速勾选可见窗口排除'}
+          </Button>
+        </div>
+
+        {visibleWindows.length > 0 ? (
+          <div className={styles.checkGrid}>
+            {visibleWindows.slice(0, 12).map((win) => {
+              const checked = (props.config.excludedWindowTitleKeywords ?? []).includes(win.windowTitle);
+              return (
+                <label key={win.id} className={styles.toggleLabel}>
+                  <input
+                    type="checkbox"
+                    className={styles.toggleInput}
+                    checked={checked}
+                    onChange={() => toggleExcludedWindowKeyword(win.windowTitle)}
+                  />
+                  <span className={styles.toggleCopy}>
+                    <strong className={styles.toggleTitle}>{win.windowTitle}</strong>
+                    {win.displayId ? (
+                      <small className={styles.toggleSub}>显示器 {win.displayId}</small>
+                    ) : null}
+                  </span>
+                </label>
+              );
+            })}
+          </div>
+        ) : null}
       </div>
 
       <div className={styles.section}>
-        <h3 className={styles.sectionTitle}>固定区域遮罩</h3>
-        <p className={styles.sectionDesc}>坐标基于采集帧左上角；宽或高为 0 时不启用。</p>
+        <div className={styles.subpanelHead}>
+          <div>
+            <h3 className={styles.sectionTitle}>固定区域遮罩（支持负坐标副屏与单条开关）</h3>
+            <p className={styles.sectionDesc}>
+              支持虚拟桌面有符号坐标（左侧/上方副屏可为负值）；宽或高为 0 或关闭时不生效。
+            </p>
+          </div>
+          <div className={styles.actionRow}>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={pickingMask}
+              icon={<Crosshair size={14} aria-hidden="true" />}
+              onClick={() => { void pickScreenMaskRegion(); }}
+            >
+              {pickingMask ? '框选中...' : '屏幕框选遮罩'}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={<Plus size={14} aria-hidden="true" />}
+              onClick={addMaskRegion}
+            >
+              新增遮罩
+            </Button>
+          </div>
+        </div>
 
         <div className={styles.fieldGridMask}>
-          <Field
+          <NumericField
             label="X"
-            type="number"
-            min={0}
             value={maskRegion.x}
-            onChange={(event) => updateMaskField('x', event)}
+            onValueChange={(value) => updateMaskRegion({ ...maskRegion, x: Math.trunc(value) })}
           />
-          <Field
+          <NumericField
             label="Y"
-            type="number"
-            min={0}
             value={maskRegion.y}
-            onChange={(event) => updateMaskField('y', event)}
+            onValueChange={(value) => updateMaskRegion({ ...maskRegion, y: Math.trunc(value) })}
           />
-          <Field
+          <NumericField
             label="宽"
-            type="number"
             min={0}
             value={maskRegion.width}
-            onChange={(event) => updateMaskField('width', event)}
+            onValueChange={(value) => updateMaskRegion({ ...maskRegion, width: Math.trunc(value) })}
           />
-          <Field
+          <NumericField
             label="高"
-            type="number"
             min={0}
             value={maskRegion.height}
-            onChange={(event) => updateMaskField('height', event)}
+            onValueChange={(value) => updateMaskRegion({ ...maskRegion, height: Math.trunc(value) })}
           />
           <Field
             label="标签"
@@ -197,6 +349,42 @@ export function PrivacySettingsPanel(props: PrivacySettingsPanelProps) {
             onChange={(event) => updateMaskField('label', event)}
           />
         </div>
+
+        {allMaskRegions.length > 0 ? (
+          <div className={styles.subpanel}>
+            <div className={styles.sectionTitle}>已配置遮罩列表（{allMaskRegions.length} 条）</div>
+            {allMaskRegions.map((region, idx) => (
+              <div key={`${idx}-${region.label ?? ''}`} className={styles.subpanelHead}>
+                <label className={styles.toggleLabel}>
+                  <input
+                    type="checkbox"
+                    className={styles.toggleInput}
+                    checked={region.enabled !== false}
+                    onChange={(e) => updateMaskRegionAt(idx, { enabled: e.target.checked })}
+                  />
+                  <span className={styles.toggleCopy}>
+                    <strong className={styles.toggleTitle}>
+                      #{idx + 1} {region.label || '未命名遮罩'}
+                    </strong>
+                    <small className={styles.toggleSub}>
+                      ({region.x}, {region.y}) · {region.width}×{region.height}
+                      {region.displayId ? ` · ${region.displayId}` : ''}
+                    </small>
+                  </span>
+                </label>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  icon={<Trash2 size={13} aria-hidden="true" />}
+                  aria-label={`删除遮罩 ${idx + 1}`}
+                  onClick={() => removeMaskRegionAt(idx)}
+                >
+                  删除
+                </Button>
+              </div>
+            ))}
+          </div>
+        ) : null}
       </div>
 
       {props.error ? <p className={styles.errorBanner}>{props.error}</p> : null}

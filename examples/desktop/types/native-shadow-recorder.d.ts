@@ -58,6 +58,7 @@ export interface ShadowRecorderNativeOperationBinding {
   setSemanticProfileJson?(content: string): string;
   getSemanticProfileJson?(): string | null;
   clearSemanticProfile?(): void;
+  deleteTestDefectMarkRange?(sessionId: string, defectId: string): number;
 }
 
 export type ShadowRecorderNativeBinding = ShadowRecorderNativeOperationBinding & Record<string, unknown>;

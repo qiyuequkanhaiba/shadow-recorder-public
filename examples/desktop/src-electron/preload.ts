@@ -19,6 +19,7 @@ import type {
   ReqCaseShadowRecorderTestSessionOperationRecord,
   ReqCaseShadowRecorderTestSessionOperationTailResult,
   ReqCaseShadowRecorderTestSessionOperationUpdateInput,
+  ReqCaseShadowRecorderSessionCapabilities,
   ReqCaseShadowRecorderTestSessionEvidenceExportResult,
   ReqCaseShadowRecorderTestSessionVideoSegment,
   ReqCaseShadowRecorderTestSessionVideoSegmentTailResult,
@@ -28,6 +29,11 @@ import type {
   ReqCaseShadowRecorderTestSessionTimelineEventTailResult,
   ReqCaseShadowRecorderTuningSnapshotExportInput,
   ReqCaseShadowRecorderTuningSnapshotExportResult,
+  DefectMarkDeleteInput,
+  DefectMarkUpdateInput,
+  EvidenceIndexSearchQuery,
+  EvidenceIndexSearchResult,
+  StructuredDefectMark,
 } from './modules/reqcase-shadow-recorder/types';
 import type {
   FloatingToolbarDragCommand,
@@ -57,6 +63,7 @@ const REQCASE_SHADOW_RECORDER_CHANNELS = {
   listAvailableDisplays: 'reqcase:shadow-recorder:list-available-displays',
   getActiveTestSession: 'reqcase:shadow-recorder:get-active-test-session',
   listTestSessions: 'reqcase:shadow-recorder:list-test-sessions',
+  getTestSessionCapabilities: 'reqcase:shadow-recorder:get-test-session-capabilities',
   getTestSessionOperations: 'reqcase:shadow-recorder:get-test-session-operations',
   getTestSessionOperation: 'reqcase:shadow-recorder:get-test-session-operation',
   rebuildTestSessionOperations: 'reqcase:shadow-recorder:rebuild-test-session-operations',
@@ -68,9 +75,13 @@ const REQCASE_SHADOW_RECORDER_CHANNELS = {
   getTestSessionVideoSegmentsTail: 'reqcase:shadow-recorder:get-test-session-video-segments-tail',
   getTestSessionVideoSegmentsForTimestamp: 'reqcase:shadow-recorder:get-test-session-video-segments-for-timestamp',
   exportTestSessionEvidence: 'reqcase:shadow-recorder:export-test-session-evidence',
+  searchEvidenceIndex: 'reqcase:shadow-recorder:search-evidence-index',
   exportTestSessionEvidenceProgress: 'reqcase:shadow-recorder:export-test-session-evidence-progress',
   appendTestSessionNote: 'reqcase:shadow-recorder:append-test-session-note',
   appendTestSessionLog: 'reqcase:shadow-recorder:append-test-session-log',
+  listTestDefectMarks: 'reqcase:shadow-recorder:list-test-defect-marks',
+  updateTestDefectMark: 'reqcase:shadow-recorder:update-test-defect-mark',
+  deleteTestDefectMark: 'reqcase:shadow-recorder:delete-test-defect-mark',
   purgeTestSessionEvents: 'reqcase:shadow-recorder:purge-test-session-events',
   deleteTestSession: 'reqcase:shadow-recorder:delete-test-session',
   subscribeSteps: 'reqcase:shadow-recorder:subscribe-steps',
@@ -100,9 +111,12 @@ const REQCASE_SHADOW_RECORDER_CHANNELS = {
   moveFloatingToolbar: 'reqcase:shadow-recorder:move-floating-toolbar',
   setFloatingToolbarDragging: 'reqcase:shadow-recorder:set-floating-toolbar-dragging',
   exportReport: 'reqcase:shadow-recorder:export-report',
+  exportDiagnostics: 'reqcase:shadow-recorder:export-diagnostics',
   exportTuningSnapshot: 'reqcase:shadow-recorder:export-tuning-snapshot',
   actionStart: 'reqcase:shadow-recorder:action-start',
   actionStop: 'reqcase:shadow-recorder:action-stop',
+  shortcutStatus: 'reqcase:shadow-recorder:shortcut-status',
+  sessionsChanged: 'reqcase:shadow-recorder:sessions-changed',
   pause: 'reqcase:shadow-recorder:pause',
   resume: 'reqcase:shadow-recorder:resume',
   isPaused: 'reqcase:shadow-recorder:is-paused',
@@ -115,6 +129,9 @@ export type ReqCaseShadowRecorderRendererApi = {
   listAvailableDisplays?: () => Promise<ReqCaseShadowRecorderDisplayTarget[]>;
   getActiveTestSession: () => Promise<ReqCaseShadowRecorderTestSessionState | null>;
   listTestSessions: () => Promise<ReqCaseShadowRecorderTestSessionState[]>;
+  getTestSessionCapabilities?: (input?: {
+    sessionId?: string;
+  }) => Promise<ReqCaseShadowRecorderSessionCapabilities>;
   getTestSessionOperations?: (
     input?: ReqCaseShadowRecorderTestSessionOperationListInput,
   ) => Promise<ReqCaseShadowRecorderTestSessionOperationTailResult>;
@@ -148,6 +165,13 @@ export type ReqCaseShadowRecorderRendererApi = {
     limit?: number;
   }) => Promise<ReqCaseShadowRecorderTestSessionVideoSegment[]>;
   markTestDefect?: (input?: any) => Promise<any>;
+  listTestDefectMarks?: (input?: { sessionId?: string }) => Promise<StructuredDefectMark[]>;
+  updateTestDefectMark?: (input: DefectMarkUpdateInput) => Promise<StructuredDefectMark>;
+  deleteTestDefectMark?: (input: DefectMarkDeleteInput) => Promise<{
+    defectId: string;
+    deleted: boolean;
+    protectedRanges: Array<{ startMs: number; endMs: number; label?: string }>;
+  }>;
   purgeTestSessionEvents?: (input?: { sessionId?: string }) => Promise<{ sessionId: string; cleared: boolean }>;
   deleteTestSession?: (input?: {
     sessionId?: string;
@@ -172,6 +196,7 @@ export type ReqCaseShadowRecorderRendererApi = {
   exportTestSessionEvidence?: (
     input?: ReqCaseShadowRecorderEvidenceExportRequest,
   ) => Promise<ReqCaseShadowRecorderTestSessionEvidenceExportResult>;
+  searchEvidenceIndex?: (query?: EvidenceIndexSearchQuery) => Promise<EvidenceIndexSearchResult>;
   onExportProgress?: (
     handler: (progress: {
       percent: number;
@@ -207,9 +232,26 @@ export type ReqCaseShadowRecorderRendererApi = {
   beginAreaScreenshot?: () => Promise<void>;
   suspendScreenshotHotkeys?: () => Promise<void>;
   resumeScreenshotHotkeys?: () => Promise<void>;
-  listScreenshotHistory?: () => Promise<Array<{ id: string; createdAtMs: number; width: number; height: number; filePath: string }>>;
+  listScreenshotHistory?: () => Promise<Array<{
+    id: string;
+    createdAtMs: number;
+    width: number;
+    height: number;
+    filePath: string;
+    thumbnailDataUrl?: string;
+  }>>;
   pinScreenshotHistory?: (id: string) => Promise<{ ok: boolean; message: string }>;
   revealScreenshotHistory?: () => Promise<void>;
+  listVisibleWindows?: () => Promise<Array<{ id: string; windowTitle: string; displayId?: string }>>;
+  pickPrivacyMaskRegion?: () => Promise<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    displayId?: string;
+    coordinateSpace: 'virtual_desktop';
+    dpiScale?: number;
+  } | null>;
   clearBuffer: () => Promise<void>;
   pause: () => Promise<void>;
   resume: () => Promise<void>;
@@ -243,12 +285,21 @@ export type ReqCaseShadowRecorderRendererApi = {
     accepted: boolean;
   }>;
   exportReport: (input: ReqCaseShadowRecorderExportInput) => Promise<ReqCaseShadowRecorderExportResult>;
+  exportDiagnostics: (input?: { targetDir?: string }) => Promise<{
+    bundlePath: string;
+    zipPath: string;
+  }>;
   exportPdf: (input: ReqCaseShadowRecorderExportInput) => Promise<ReqCaseShadowRecorderExportResult & { pdfPath?: string }>;
   exportTuningSnapshot: (
     input: ReqCaseShadowRecorderTuningSnapshotExportInput,
   ) => Promise<ReqCaseShadowRecorderTuningSnapshotExportResult>;
   onActionStart: (handler: () => void) => () => void;
   onActionStop: (handler: () => void) => () => void;
+  onShortcutStatus: (handler: (status: {
+    body: string;
+    tone: 'info' | 'success' | 'warning' | 'error';
+  }) => void) => () => void;
+  onSessionsChanged?: (handler: (event: { reason: string; atMs: number }) => void) => () => void;
 };
 
 const api: ReqCaseShadowRecorderRendererApi = {
@@ -257,6 +308,8 @@ const api: ReqCaseShadowRecorderRendererApi = {
   listAvailableDisplays: () => ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.listAvailableDisplays),
   getActiveTestSession: () => ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.getActiveTestSession),
   listTestSessions: () => ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.listTestSessions),
+  getTestSessionCapabilities: (input) =>
+    ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.getTestSessionCapabilities, input),
   getTestSessionOperations: (input) =>
     ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.getTestSessionOperations, input),
   getTestSessionOperation: (input) =>
@@ -294,6 +347,12 @@ const api: ReqCaseShadowRecorderRendererApi = {
   appendTestSessionLog: (input) => ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.appendTestSessionLog, input),
 
     markTestDefect: (input?: any) => ipcRenderer.invoke('reqcase:shadow-recorder:mark-test-defect', input),
+  listTestDefectMarks: (input?: { sessionId?: string }) =>
+    ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.listTestDefectMarks, input),
+  updateTestDefectMark: (input: DefectMarkUpdateInput) =>
+    ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.updateTestDefectMark, input),
+  deleteTestDefectMark: (input: DefectMarkDeleteInput) =>
+    ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.deleteTestDefectMark, input),
     purgeTestSessionEvents: (input?: { sessionId?: string }) =>
       ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.purgeTestSessionEvents, input),
     deleteTestSession: (input?: { sessionId?: string; sessionIds?: string[] }) =>
@@ -347,6 +406,8 @@ const api: ReqCaseShadowRecorderRendererApi = {
   listScreenshotHistory: () => ipcRenderer.invoke('reqcase:screenshot:list-history'),
   pinScreenshotHistory: (id: string) => ipcRenderer.invoke('reqcase:screenshot:pin-history', id),
   revealScreenshotHistory: () => ipcRenderer.invoke('reqcase:screenshot:reveal-history'),
+  listVisibleWindows: () => ipcRenderer.invoke('reqcase:screenshot:list-visible-windows'),
+  pickPrivacyMaskRegion: () => ipcRenderer.invoke('reqcase:screenshot:pick-mask-region'),
   getBuffer: () => ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.getBuffer),
   getBufferPage: (cursor, limit, includeImage) =>
     ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.getBufferPage, {
@@ -381,6 +442,12 @@ const api: ReqCaseShadowRecorderRendererApi = {
   setFloatingToolbarDragging: (command: FloatingToolbarDragCommand) =>
     ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.setFloatingToolbarDragging, command),
   exportReport: (input) => ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.exportReport, input),
+  searchEvidenceIndex: (query) =>
+    ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.searchEvidenceIndex, query),
+  exportDiagnostics: (input = {}) =>
+    ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.exportDiagnostics, {
+      targetDir: input.targetDir ?? '',
+    }),
   exportPdf: (input) => ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.exportPdf, input),
   exportTuningSnapshot: (input) =>
     ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.exportTuningSnapshot, input),
@@ -396,6 +463,26 @@ const api: ReqCaseShadowRecorderRendererApi = {
     ipcRenderer.on(REQCASE_SHADOW_RECORDER_CHANNELS.actionStop, listener);
     return () => {
       ipcRenderer.removeListener(REQCASE_SHADOW_RECORDER_CHANNELS.actionStop, listener);
+    };
+  },
+  onShortcutStatus: (handler) => {
+    const listener = (_event: Electron.IpcRendererEvent, status: {
+      body: string;
+      tone: 'info' | 'success' | 'warning' | 'error';
+    }) => handler(status);
+    ipcRenderer.on(REQCASE_SHADOW_RECORDER_CHANNELS.shortcutStatus, listener);
+    return () => {
+      ipcRenderer.removeListener(REQCASE_SHADOW_RECORDER_CHANNELS.shortcutStatus, listener);
+    };
+  },
+  onSessionsChanged: (handler) => {
+    const listener = (_event: Electron.IpcRendererEvent, eventPayload: {
+      reason: string;
+      atMs: number;
+    }) => handler(eventPayload);
+    ipcRenderer.on(REQCASE_SHADOW_RECORDER_CHANNELS.sessionsChanged, listener);
+    return () => {
+      ipcRenderer.removeListener(REQCASE_SHADOW_RECORDER_CHANNELS.sessionsChanged, listener);
     };
   },
 };

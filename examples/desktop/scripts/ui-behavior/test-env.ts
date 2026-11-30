@@ -230,6 +230,7 @@ export type MockBridgeController = {
   emitExportProgress: (payload: ExportProgressPayload) => void;
   emitActionStart: () => void;
   emitActionStop: () => void;
+  emitSessionsChanged: (reason?: string) => void;
   setActiveSession: (session: TestSessionState | null) => void;
   setSessions: (sessions: TestSessionState[]) => void;
   setVideoSegments: (segments: TestSessionVideoSegment[]) => void;
@@ -252,6 +253,7 @@ export function installMockShadowRecorderBridge(options?: {
   const exportProgressListeners = new Set<(payload: ExportProgressPayload) => void>();
   const actionStartListeners = new Set<() => void>();
   const actionStopListeners = new Set<() => void>();
+  const sessionsChangedListeners = new Set<(event: { reason: string; atMs: number }) => void>();
 
   let activeSession: TestSessionState | null = options?.activeSession ?? null;
   let sessions: TestSessionState[] = options?.sessions ?? (activeSession ? [activeSession] : []);
@@ -407,12 +409,40 @@ export function installMockShadowRecorderBridge(options?: {
     markTestDefect: record('markTestDefect', async (input?: any) => ({
       defectId: 'defect-1',
       sessionId: input?.sessionId ?? activeSession?.sessionId ?? 'session-1',
+      severity: input?.severity ?? 'major',
+      note: input?.note ?? '',
+      expected: input?.expected,
+      actual: input?.actual,
       title: input?.title ?? '操作问题标记',
       markedAtMs: input?.markedAtMs ?? 1700000005000,
       preWindowSeconds: 60,
       postWindowSeconds: 20,
       windowStartMs: 1699999945000,
       windowEndMs: 1700000025000,
+      stepCount: 1,
+    })),
+    listTestDefectMarks: record('listTestDefectMarks', async () => []),
+    updateTestDefectMark: record('updateTestDefectMark', async (input: any) => ({
+      schemaVersion: 1,
+      defectId: input?.defectId ?? 'defect-1',
+      sessionId: input?.sessionId ?? 'session-1',
+      severity: input?.severity ?? 'major',
+      note: input?.note ?? '',
+      expected: input?.expected,
+      actual: input?.actual,
+      markedAtMs: 1700000005000,
+      windowStartMs: 1699999945000,
+      windowEndMs: 1700000025000,
+      preWindowSeconds: 60,
+      postWindowSeconds: 20,
+      stepCount: 1,
+      createdAtMs: 1700000005000,
+      updatedAtMs: Date.now(),
+    })),
+    deleteTestDefectMark: record('deleteTestDefectMark', async (input: any) => ({
+      defectId: input?.defectId ?? 'defect-1',
+      deleted: true,
+      protectedRanges: [],
     })),
     appendTestSessionNote: record('appendTestSessionNote', async (input?: any) => ({
       eventId: 'evt-note-1',
@@ -514,6 +544,8 @@ export function installMockShadowRecorderBridge(options?: {
       exportedAt: new Date(1700000000000).toISOString(),
     })),
     listScreenshotHistory: record('listScreenshotHistory', async () => []),
+    listVisibleWindows: record('listVisibleWindows', async () => []),
+    pickPrivacyMaskRegion: record('pickPrivacyMaskRegion', async () => null),
     beginAreaScreenshot: record('beginAreaScreenshot', async () => undefined),
     suspendScreenshotHotkeys: record('suspendScreenshotHotkeys', async () => undefined),
     resumeScreenshotHotkeys: record('resumeScreenshotHotkeys', async () => undefined),
@@ -530,6 +562,12 @@ export function installMockShadowRecorderBridge(options?: {
       actionStopListeners.add(handler);
       return () => {
         actionStopListeners.delete(handler);
+      };
+    },
+    onSessionsChanged: (handler: (event: { reason: string; atMs: number }) => void) => {
+      sessionsChangedListeners.add(handler);
+      return () => {
+        sessionsChangedListeners.delete(handler);
       };
     },
   };
@@ -559,6 +597,12 @@ export function installMockShadowRecorderBridge(options?: {
     emitActionStop: () => {
       for (const listener of actionStopListeners) {
         listener();
+      }
+    },
+    emitSessionsChanged: (reason = 'mock') => {
+      const eventPayload = { reason, atMs: Date.now() };
+      for (const listener of sessionsChangedListeners) {
+        listener(eventPayload);
       }
     },
     setActiveSession: (session: TestSessionState | null) => {

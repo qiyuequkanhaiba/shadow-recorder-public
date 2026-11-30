@@ -1,7 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import type { TestSessionPlaybackFocus, TestSessionState } from '../../../types/contracts';
 import type {
+  DefectSeverity,
+  StructuredDefectMark,
+  TestSessionPlaybackFocus,
+  TestSessionState,
+} from '../../../types/contracts';
+import type {
+  SessionCapabilities,
   TestSessionOperationRecord,
   TestSessionOperationTailResult,
 } from '../../../types/operation-contracts';
@@ -28,6 +34,7 @@ export type RecordingReviewPanelProps = {
   enabled?: boolean;
   preWindowSeconds?: number;
   postWindowSeconds?: number;
+  currentWallClockMs?: number | null;
   onPlaybackFocusChange?: (focus: TestSessionPlaybackFocus | null) => void;
   onError: (message: string) => void;
   toUiErrorMessage: (error: unknown) => string;
@@ -36,8 +43,8 @@ export type RecordingReviewPanelProps = {
   onNotice?: (message: string) => void;
 };
 
-function getApi(): any {
-  return (window as any).reqcaseShadowRecorder;
+function getApi() {
+  return window.reqcaseShadowRecorder;
 }
 
 function asTailResult(value: unknown, sessionId?: string): TestSessionOperationTailResult {
@@ -57,9 +64,13 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
   const [note, setNote] = useState('');
   const [expected, setExpected] = useState('');
   const [actual, setActual] = useState('');
+  const [severity, setSeverity] = useState<DefectSeverity>('major');
+  const [defectMarks, setDefectMarks] = useState<StructuredDefectMark[]>([]);
+  const [editingDefectId, setEditingDefectId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [operations, setOperations] = useState<TestSessionOperationRecord[]>([]);
+  const [capabilities, setCapabilities] = useState<SessionCapabilities | null>(null);
   const [reviewStatus, setReviewStatus] = useState<OperationReviewStatus>('empty');
   const [diagnostics, setDiagnostics] = useState<TestSessionOperationTailResult['diagnostics']>([]);
   const [nextCursor, setNextCursor] = useState<string | undefined>();
@@ -78,6 +89,7 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
   const [layoutMode, setLayoutMode] = useState<'split' | 'inline'>('split');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterKind, setFilterKind] = useState<'all' | 'issue' | 'click' | 'input'>('all');
+  const [showIgnored, setShowIgnored] = useState(false);
   const [isReproModalOpen, setIsReproModalOpen] = useState(false);
 
   const { enabled, isRecording, onError, onNotice, toUiErrorMessage } = props;
@@ -85,6 +97,11 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
   const onErrorRef = useRef(onError);
   const onNoticeRef = useRef(onNotice);
   const toUiErrorMessageRef = useRef(toUiErrorMessage);
+  const lastAroundSyncAtRef = useRef<number | null>(null);
+  const prevRecordingRef = useRef<{ sessionId: string; isRecording: boolean }>({
+    sessionId: '',
+    isRecording: false,
+  });
   onErrorRef.current = onError;
   onNoticeRef.current = onNotice;
   toUiErrorMessageRef.current = toUiErrorMessage;
@@ -93,9 +110,19 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
     onNoticeRef.current?.(message);
   }, []);
 
+  const ignoredCount = useMemo(
+    () => operations.filter((op) => op.ignored).length,
+    [operations],
+  );
+
   const windowedOperations = useMemo(
-    () => filterOperationsByWindow(operations.filter((op) => !op.ignored), defect?.windowStartMs, defect?.windowEndMs),
-    [defect, operations],
+    () =>
+      filterOperationsByWindow(
+        showIgnored ? operations : operations.filter((op) => !op.ignored),
+        defect?.windowStartMs,
+        defect?.windowEndMs,
+      ),
+    [defect, operations, showIgnored],
   );
 
   const visibleOperations = useMemo(() => {
@@ -120,7 +147,7 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
 
       if (filterKind === 'issue') {
         const st = operation.outcome?.status;
-        return st === 'suspected' || st === 'failed' || st === 'incomplete' || st === 'observerDegraded';
+        return st === 'candidate' || st === 'ambiguous' || st === 'incomplete' || st === 'observerDegraded';
       }
       if (filterKind === 'click') {
         return (operation.action?.kind || '').toLowerCase().includes('click');
@@ -143,7 +170,12 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
   }, [selectedOperationId, visibleOperations]);
 
   const loadOperationsPage = useCallback(
-    async (options?: { cursor?: string; append?: boolean; rebuild?: boolean }) => {
+    async (options?: {
+      cursor?: string;
+      append?: boolean;
+      rebuild?: boolean;
+      aroundTimestampMs?: number;
+    }) => {
       const api = getApi();
       if (!enabled || !sessionId) {
         setOperations([]);
@@ -169,6 +201,7 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
             sessionId,
             cursor: options?.cursor,
             limit: OPERATION_PAGE_LIMIT,
+            aroundTimestampMs: options?.aroundTimestampMs,
           });
           const tail = asTailResult(raw, sessionId);
           const model = buildOperationReviewModel(tail, [], sessionId);
@@ -211,12 +244,93 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
   );
 
   useEffect(() => {
+    let disposed = false;
     setDefect(null);
+    setCapabilities(null);
+    setDefectMarks([]);
+    setEditingDefectId(null);
+    const api = getApi();
+    if (sessionId && typeof api?.getTestSessionCapabilities === 'function') {
+      void api.getTestSessionCapabilities({ sessionId }).then((value: SessionCapabilities) => {
+        if (!disposed && value?.sessionId === sessionId) {
+          setCapabilities(value);
+        }
+      }).catch(() => {
+        if (!disposed) setCapabilities(null);
+      });
+    }
+    if (sessionId && typeof api?.listTestDefectMarks === 'function') {
+      void api.listTestDefectMarks({ sessionId }).then((marks) => {
+        if (!disposed && Array.isArray(marks)) {
+          setDefectMarks(marks);
+        }
+      }).catch(() => {
+        if (!disposed) setDefectMarks([]);
+      });
+    }
+    return () => {
+      disposed = true;
+    };
   }, [sessionId]);
 
   useEffect(() => {
-    void loadOperationsPage({ rebuild: true });
+    const activeSessionId = sessionId ?? '';
+    const prev = prevRecordingRef.current;
+    const justStoppedRecording = prev.sessionId === activeSessionId && prev.isRecording && !isRecording;
+    prevRecordingRef.current = { sessionId: activeSessionId, isRecording: Boolean(isRecording) };
+    lastAroundSyncAtRef.current = null;
+    void loadOperationsPage({ rebuild: Boolean(isRecording) || justStoppedRecording });
   }, [isRecording, loadOperationsPage, sessionId]);
+
+  useEffect(() => {
+    const wallMs = props.currentWallClockMs;
+    if (!enabled || !sessionId || typeof wallMs !== 'number' || !Number.isFinite(wallMs) || loading) {
+      return;
+    }
+    const minStart = operations[0]?.startedAtMs;
+    const maxStart = operations.at(-1)?.startedAtMs;
+    const hasUnloadedPages = Boolean(nextCursor) || totalCount > operations.length;
+    const outsideLoadedWindow =
+      hasUnloadedPages
+      && minStart !== undefined
+      && maxStart !== undefined
+      && (wallMs < minStart || wallMs > maxStart);
+
+    if (
+      outsideLoadedWindow
+      && (lastAroundSyncAtRef.current === null || Math.abs(wallMs - lastAroundSyncAtRef.current) >= 1500)
+    ) {
+      lastAroundSyncAtRef.current = wallMs;
+      void loadOperationsPage({ aroundTimestampMs: wallMs });
+      return;
+    }
+
+    if (visibleOperations.length === 0) return;
+    let closest = visibleOperations[0]!;
+    let bestDist = Math.abs(closest.startedAtMs - wallMs);
+    for (let i = 1; i < visibleOperations.length; i += 1) {
+      const candidate = visibleOperations[i]!;
+      const dist = Math.abs(candidate.startedAtMs - wallMs);
+      if (dist < bestDist) {
+        bestDist = dist;
+        closest = candidate;
+      }
+    }
+    if (bestDist <= 5000 && closest.operationId !== selectedOperationId) {
+      setSelectedOperationId(closest.operationId);
+    }
+  }, [
+    enabled,
+    loadOperationsPage,
+    loading,
+    nextCursor,
+    operations,
+    props.currentWallClockMs,
+    selectedOperationId,
+    sessionId,
+    totalCount,
+    visibleOperations,
+  ]);
 
   const handleSaveMeta = async (name: string, notes: string): Promise<void> => {
     const api = getApi();
@@ -249,6 +363,19 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
     }
   };
 
+  const refreshDefectMarks = useCallback(async () => {
+    const api = getApi();
+    if (!sessionId || typeof api?.listTestDefectMarks !== 'function') return;
+    try {
+      const list = await api.listTestDefectMarks({ sessionId });
+      if (Array.isArray(list)) {
+        setDefectMarks(list);
+      }
+    } catch {
+      // ignore transient refresh failure
+    }
+  }, [sessionId]);
+
   const handleMarkDefect = async (): Promise<void> => {
     const api = getApi();
     if (!sessionId || !api?.markTestDefect) {
@@ -257,11 +384,27 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
     }
     setBusy(true);
     try {
+      if (editingDefectId && typeof api.updateTestDefectMark === 'function') {
+        await api.updateTestDefectMark({
+          sessionId,
+          defectId: editingDefectId,
+          note: note.trim(),
+          expected: expected.trim(),
+          actual: actual.trim(),
+          severity,
+        });
+        setEditingDefectId(null);
+        await refreshDefectMarks();
+        notify('缺陷标记已更新');
+        return;
+      }
+
       const res = await api.markTestDefect({
         sessionId,
         note: note.trim(),
         expected: expected.trim() || undefined,
         actual: actual.trim() || undefined,
+        severity,
         preWindowSeconds: props.preWindowSeconds ?? 15,
         postWindowSeconds: props.postWindowSeconds ?? 10,
       });
@@ -273,8 +416,31 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
         postWindowSeconds: res.postWindowSeconds,
         stepCount: res.stepCount ?? 0,
       });
-      await loadOperationsPage({ rebuild: true });
+      await Promise.all([
+        loadOperationsPage({ rebuild: true }),
+        refreshDefectMarks(),
+      ]);
       notify('已锁定缺陷复现时间窗');
+    } catch (err) {
+      props.onError(props.toUiErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteDefectMark = async (defectId: string): Promise<void> => {
+    const api = getApi();
+    if (!sessionId || typeof api?.deleteTestDefectMark !== 'function') {
+      return;
+    }
+    setBusy(true);
+    try {
+      await api.deleteTestDefectMark({ sessionId, defectId });
+      if (editingDefectId === defectId) {
+        setEditingDefectId(null);
+      }
+      await refreshDefectMarks();
+      notify('已删除缺陷标记并重算保护区间');
     } catch (err) {
       props.onError(props.toUiErrorMessage(err));
     } finally {
@@ -301,8 +467,8 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
         const renderedText =
           typeof rendered === 'string'
             ? rendered
-            : typeof rendered?.text === 'string'
-              ? rendered.text
+            : typeof (rendered as { text?: unknown } | null)?.text === 'string'
+              ? (rendered as { text: string }).text
               : '';
         if (renderedText.trim()) {
           setReproText(renderedText);
@@ -407,6 +573,7 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
       <ReviewSessionInfoCard
         session={props.session}
         enabled={props.enabled}
+        capabilities={capabilities}
         totalOperations={totalCount || operations.length}
         visibleOperations={visibleOperations.length}
         layoutMode={layoutMode}
@@ -425,6 +592,10 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
         diagnostics={diagnostics}
       />
 
+      {capabilities?.readOnlyReason ? (
+        <p className={styles.statusBanner} role="status">{capabilities.readOnlyReason}</p>
+      ) : null}
+
       <ReviewDefectForm
         note={note}
         onNoteChange={setNote}
@@ -432,6 +603,8 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
         onExpectedChange={setExpected}
         actual={actual}
         onActualChange={setActual}
+        severity={severity}
+        onSeverityChange={setSeverity}
         isDefectMarked={Boolean(defect)}
         preWindowSeconds={props.preWindowSeconds ?? 15}
         postWindowSeconds={props.postWindowSeconds ?? 10}
@@ -439,8 +612,28 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
         onClearDefect={handleClearDefect}
         onExportPack={handleExportPack}
         onBuildRepro={() => { void handleBuildRepro(); }}
+        defectMarks={defectMarks}
+        editingDefectId={editingDefectId}
+        onEditDefectMark={(mark) => {
+          setEditingDefectId(mark.defectId);
+          setNote(mark.note);
+          setExpected(mark.expected ?? '');
+          setActual(mark.actual ?? '');
+          setSeverity(mark.severity);
+          setDefect({
+            markedAtMs: mark.markedAtMs,
+            windowStartMs: mark.windowStartMs,
+            windowEndMs: mark.windowEndMs,
+            preWindowSeconds: mark.preWindowSeconds,
+            postWindowSeconds: mark.postWindowSeconds,
+            stepCount: mark.stepCount,
+          });
+        }}
+        onCancelEditDefectMark={() => setEditingDefectId(null)}
+        onDeleteDefectMark={handleDeleteDefectMark}
         busy={busy}
-        disabled={!props.enabled || !sessionId}
+        canMarkDefect={Boolean(props.enabled && sessionId && capabilities?.canMarkDefect !== false)}
+        canExportPack={Boolean(props.enabled && sessionId && capabilities?.canExportPack !== false)}
         collapsed={markerCollapsed}
         onToggleCollapse={() => setMarkerCollapsed(!markerCollapsed)}
       />
@@ -463,8 +656,16 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
           onSearchQueryChange={setSearchQuery}
           filterKind={filterKind}
           onFilterKindChange={setFilterKind}
+          showIgnored={showIgnored}
+          onToggleShowIgnored={setShowIgnored}
+          ignoredCount={ignoredCount}
           onRefresh={() => { void loadOperationsPage({ rebuild: isRecording }); }}
-          onRebuild={() => { void loadOperationsPage({ rebuild: true }); }}
+          onRebuild={() => {
+            if (capabilities?.canRebuildOperations !== false) {
+              void loadOperationsPage({ rebuild: true });
+            }
+          }}
+          canRebuild={capabilities?.canRebuildOperations !== false}
           loading={loading}
           hasMore={Boolean(nextCursor)}
           onLoadMore={() => { void loadOperationsPage({ cursor: nextCursor, append: true }); }}
@@ -473,6 +674,7 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
         <ReviewInspectorPanel
           operation={selectedOperation}
           onSaveStep={handleSaveStep}
+          editableOperationFields={capabilities?.editableOperationFields}
           busy={busy}
         />
       </div>
@@ -480,8 +682,19 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
       <ReviewReproModal
         isOpen={isReproModalOpen}
         reproText={reproText}
+        sessionName={props.session?.name || props.session?.sessionId}
+        defectNote={note}
+        expected={expected}
+        actual={actual}
+        defectSeverity={severity}
+        operations={windowedOperations}
         onClose={() => setIsReproModalOpen(false)}
-        onCopy={() => { void navigator.clipboard.writeText(reproText).then(() => { notify('已复制复现步骤文本'); }); }}
+        onCopy={(copied) => {
+          const textToCopy = copied ?? reproText;
+          void navigator.clipboard.writeText(textToCopy).then(() => {
+            notify('已复制复现步骤文本');
+          });
+        }}
       />
     </section>
   );

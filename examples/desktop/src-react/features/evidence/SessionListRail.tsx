@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { Copy, X } from 'lucide-react';
 import type { TestSessionState } from '../../../types/contracts';
 import { Button } from '../../ui/Button';
 import styles from './SessionListRail.module.css';
@@ -162,7 +163,7 @@ export function SessionListRail({
             aria-label="清除搜索"
             title="清除搜索"
           >
-            ✕
+            <X size={13} aria-hidden="true" />
           </button>
         ) : null}
       </div>
@@ -298,7 +299,7 @@ export function SessionListRail({
                       aria-label={`复制会话ID: ${session.sessionId}`}
                       onClick={(e) => handleCopyId(e, session.sessionId)}
                     >
-                      📋
+                      <Copy size={13} aria-hidden="true" />
                     </button>
                   </div>
                 );

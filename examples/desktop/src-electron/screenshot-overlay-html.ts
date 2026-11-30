@@ -26,6 +26,10 @@ ${OVERLAY_THEME_CSS}
     #accept { color: var(--status-ok, #4ade80); }
     #dismiss { color: var(--status-danger, #f87171); }
     #hint { padding: 4px 8px; border-radius: 999px; color: var(--text-muted, #cbd5e1); background: var(--bg-glass, rgba(15, 23, 42, 0.82)); font: 12px/1.4 sans-serif; white-space: nowrap; }
+    #loupe { position: fixed; z-index: 20; pointer-events: none; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px; border-radius: 10px; border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.25)); background: var(--bg-glass, rgba(15, 23, 42, 0.92)); box-shadow: var(--shadow-md, 0 10px 30px rgba(0, 0, 0, 0.35)); }
+    #loupe[hidden] { display: none; }
+    #loupe-canvas { width: 84px; height: 84px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.2); image-rendering: pixelated; }
+    #loupe-hex { font: 600 11px/1.2 monospace; color: var(--text-primary, #f8fafc); }
   </style>
 </head>
 <body>
@@ -42,9 +46,12 @@ ${OVERLAY_THEME_CSS}
         <button type="button" data-tool="arrow">箭头</button>
         <button type="button" data-tool="pen">画笔</button>
         <button type="button" data-tool="text">文字</button>
+        <button type="button" data-tool="step">序号</button>
+        <button type="button" data-tool="eyedropper">取色</button>
         <button type="button" data-tool="mosaic">马赛克</button>
         <button type="button" data-tool="censor">打码</button>
         <button type="button" id="undo">撤销</button>
+        <button type="button" id="redo">重做</button>
         <button type="button" id="pin">贴在屏幕上</button>
         <div id="colors">
           <button type="button" data-color="#ff3b30" data-active="true" style="background:#ff3b30" aria-label="红色"></button>
@@ -56,8 +63,12 @@ ${OVERLAY_THEME_CSS}
         <button type="button" id="accept" title="复制" aria-label="复制">✓</button>
         <button type="button" id="dismiss" title="取消" aria-label="取消">✕</button>
       </div>
-      <div id="hint">Enter 复制 · Ctrl+S 保存 · Ctrl+Z 撤销 · Esc 取消</div>
+      <div id="hint">Enter 复制 · Ctrl+S 保存 · Ctrl+Z 撤销 · Ctrl+Y 重做 · Esc 取消</div>
     </div>
+  </div>
+  <div id="loupe" hidden>
+    <canvas id="loupe-canvas" width="84" height="84"></canvas>
+    <span id="loupe-hex">#000000</span>
   </div>
   <script>
     const api = window.screenshotOverlay;
@@ -69,6 +80,10 @@ ${OVERLAY_THEME_CSS}
     const editor = document.getElementById('editor');
     const canvas = document.getElementById('draw');
     const ctx = canvas.getContext('2d');
+    const loupe = document.getElementById('loupe');
+    const loupeCanvas = document.getElementById('loupe-canvas');
+    const loupeCtx = loupeCanvas ? loupeCanvas.getContext('2d') : null;
+    const loupeHex = document.getElementById('loupe-hex');
     let drag = null;
     let freeDrag = false;
     let hoverRect = null;
@@ -88,6 +103,8 @@ ${OVERLAY_THEME_CSS}
     let color = '#ff3b30';
     let snapshot = null;
     let history = [];
+    let redoStack = [];
+    let stepNumber = 1;
     let editing = null;
     let penLast = null;
     let pendingEditor = null;
@@ -185,18 +202,53 @@ ${OVERLAY_THEME_CSS}
       snapshot = ctx.getImageData(0, 0, canvas.width, canvas.height);
     }
 
-    function commitHistory() {
+    function commitHistory(preserveRedo) {
       remember();
       if (!snapshot) return;
       history.push(snapshot);
       if (history.length > 20) history.shift();
+      if (!preserveRedo) redoStack = [];
     }
 
     function undo() {
       if (history.length < 2) return;
-      history.pop();
+      const removed = history.pop();
+      if (removed) redoStack.push(removed);
       snapshot = history[history.length - 1];
       ctx.putImageData(snapshot, 0, 0);
+    }
+
+    function redo() {
+      if (redoStack.length === 0) return;
+      const next = redoStack.pop();
+      if (!next) return;
+      history.push(next);
+      if (history.length > 20) history.shift();
+      snapshot = next;
+      ctx.putImageData(snapshot, 0, 0);
+    }
+
+    function drawStepBadge(point) {
+      if (!canvas.width) return;
+      restore();
+      const scale = Math.max(1, canvas.width / Math.max(1, canvas.getBoundingClientRect().width));
+      const radius = Math.max(13, Math.round(14 * scale));
+      ctx.save();
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(point.x, point.y, radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.lineWidth = Math.max(2, Math.round(2 * scale));
+      ctx.strokeStyle = '#ffffff';
+      ctx.stroke();
+      ctx.fillStyle = color === '#ffffff' ? '#090b10' : '#ffffff';
+      ctx.font = '700 ' + Math.max(14, Math.round(14 * scale)) + 'px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(String(stepNumber), point.x, point.y + 1);
+      ctx.restore();
+      stepNumber += 1;
+      commitHistory();
     }
 
     function pixelate(start, end) {
@@ -307,6 +359,47 @@ ${OVERLAY_THEME_CSS}
       if (commit) commitHistory();
     }
 
+    function sampleHexAt(point) {
+      if (!canvas.width || !canvas.height) return null;
+      const px = Math.max(0, Math.min(canvas.width - 1, Math.floor(point.x)));
+      const py = Math.max(0, Math.min(canvas.height - 1, Math.floor(point.y)));
+      const pixel = ctx.getImageData(px, py, 1, 1).data;
+      const toHex = (value) => value.toString(16).padStart(2, '0');
+      return '#' + toHex(pixel[0]) + toHex(pixel[1]) + toHex(pixel[2]);
+    }
+
+    function updateLoupe(clientX, clientY, point) {
+      if (!loupe || !loupeCtx || !loupeHex || !frozen || !baseReady || tool !== 'eyedropper') {
+        if (loupe) loupe.hidden = true;
+        return;
+      }
+      const px = Math.max(0, Math.min(canvas.width - 1, Math.floor(point.x)));
+      const py = Math.max(0, Math.min(canvas.height - 1, Math.floor(point.y)));
+      const patchSize = 11;
+      const half = Math.floor(patchSize / 2);
+      loupeCtx.imageSmoothingEnabled = false;
+      loupeCtx.fillStyle = '#090b10';
+      loupeCtx.fillRect(0, 0, loupeCanvas.width, loupeCanvas.height);
+      const sx = Math.max(0, Math.min(canvas.width - patchSize, px - half));
+      const sy = Math.max(0, Math.min(canvas.height - patchSize, py - half));
+      const sw = Math.min(patchSize, canvas.width);
+      const sh = Math.min(patchSize, canvas.height);
+      loupeCtx.drawImage(canvas, sx, sy, sw, sh, 0, 0, loupeCanvas.width, loupeCanvas.height);
+      const cell = loupeCanvas.width / Math.max(1, sw);
+      const cx = (px - sx) * cell;
+      const cy = (py - sy) * cell;
+      loupeCtx.strokeStyle = '#ffffff';
+      loupeCtx.lineWidth = 1.5;
+      loupeCtx.strokeRect(cx, cy, cell, cell);
+      const hex = sampleHexAt(point) || '#000000';
+      loupeHex.textContent = hex;
+      const left = clientX + 18 + 108 > window.innerWidth ? clientX - 118 : clientX + 18;
+      const top = clientY + 18 + 124 > window.innerHeight ? clientY - 130 : clientY + 18;
+      loupe.style.left = Math.max(8, left) + 'px';
+      loupe.style.top = Math.max(8, top) + 'px';
+      loupe.hidden = false;
+    }
+
     function finishAnnotate(end) {
       if (!drawStart) return;
       const start = drawStart;
@@ -316,9 +409,26 @@ ${OVERLAY_THEME_CSS}
       drawCurrent = null;
       drawHeld = false;
       penLast = null;
+      if (activeTool === 'eyedropper') {
+        if (baseReady) {
+          const picked = sampleHexAt(point);
+          if (picked) {
+            color = picked;
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              void navigator.clipboard.writeText(picked).catch(() => {});
+            }
+            hint.textContent = '已取色 ' + picked + '（已复制并设为画笔颜色）';
+          }
+        }
+        return;
+      }
       if (activeTool === 'text') {
         if (baseReady) openTextEditor(point);
         else pendingEditor = point;
+        return;
+      }
+      if (activeTool === 'step') {
+        if (baseReady) drawStepBadge(point);
         return;
       }
       if (activeTool === 'pen') {
@@ -338,7 +448,7 @@ ${OVERLAY_THEME_CSS}
       drawStart = bitmapPoint(event);
       drawCurrent = drawStart;
       penLast = drawStart;
-      if (tool !== 'text') remember();
+      if (tool !== 'text' && tool !== 'step' && tool !== 'eyedropper') remember();
     }
 
     function previewAnnotate(point) {
@@ -354,7 +464,7 @@ ${OVERLAY_THEME_CSS}
         penLast = point;
         return;
       }
-      if (tool !== 'text') strokeShape(drawStart, point, false);
+      if (tool !== 'text' && tool !== 'step' && tool !== 'eyedropper') strokeShape(drawStart, point, false);
     }
 
     function showFrozen(result) {
@@ -383,7 +493,7 @@ ${OVERLAY_THEME_CSS}
       };
       image.src = 'data:image/png;base64,' + result.pngBase64;
       chrome.hidden = false;
-      hint.textContent = 'Enter 复制 · Ctrl+S 保存 · Ctrl+Z 撤销 · Esc 取消';
+      hint.textContent = 'Enter 复制 · Ctrl+S 保存 · Ctrl+Z 撤销 · Ctrl+Y 重做 · Esc 取消';
       placeChrome();
     }
 
@@ -415,6 +525,10 @@ ${OVERLAY_THEME_CSS}
         undo();
         return;
       }
+      if (button.id === 'redo') {
+        redo();
+        return;
+      }
       if (button.dataset.color) {
         color = button.dataset.color;
         for (const item of colors.querySelectorAll('[data-color]')) {
@@ -424,6 +538,9 @@ ${OVERLAY_THEME_CSS}
       }
       if (!button.dataset.tool) return;
       tool = button.dataset.tool;
+      if (loupe && tool !== 'eyedropper') {
+        loupe.hidden = true;
+      }
       for (const item of tools.querySelectorAll('[data-tool]')) {
         item.dataset.active = item === button ? 'true' : 'false';
       }
@@ -472,6 +589,9 @@ ${OVERLAY_THEME_CSS}
       if (api.dragStart) void api.dragStart(event.clientX, event.clientY);
     });
     window.addEventListener('mousemove', (event) => {
+      if (frozen && baseReady) {
+        updateLoupe(event.clientX, event.clientY, bitmapPoint(event));
+      }
       if (frozen && drawStart) {
         const point = bitmapPoint(event);
         if ((event.buttons & 1) === 1) {
@@ -614,6 +734,14 @@ ${OVERLAY_THEME_CSS}
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z' && !event.shiftKey) {
         event.preventDefault();
         undo();
+        return;
+      }
+      if (
+        (event.ctrlKey || event.metaKey) &&
+        (event.key.toLowerCase() === 'y' || (event.key.toLowerCase() === 'z' && event.shiftKey))
+      ) {
+        event.preventDefault();
+        redo();
         return;
       }
       if (event.key === 'Enter') {

@@ -74,6 +74,12 @@
   color: var(--text-primary);
 }
 
+.navItemHeader {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .navItemLabel {
   font-size: var(--text-sm);
   font-weight: 600;
@@ -137,8 +143,15 @@
 }
 
 .unsavedClean {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: var(--text-sm);
   color: var(--text-muted);
+}
+
+.unsavedCheckIcon {
+  flex-shrink: 0;
 }
 
 .feedbackStatus {

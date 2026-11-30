@@ -122,6 +122,14 @@
   font-size: var(--text-xs);
 }
 
+.unsavedDot {
+  width: 7px;
+  height: 7px;
+  border-radius: var(--radius-full, 999px);
+  background: var(--status-warn);
+  flex-shrink: 0;
+}
+
 .rightGroup {
   display: flex;
   align-items: center;
@@ -207,4 +215,148 @@
 .recLabel {
   font-family: var(--font-mono);
   font-size: var(--text-xs);
+}
+
+.screenshotWrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.screenshotPopover {
+  position: absolute;
+  top: calc(100% + var(--space-2));
+  right: 0;
+  z-index: 40;
+  width: 268px;
+  padding: var(--space-2);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-1);
+  box-shadow: var(--shadow-lg, 0 12px 28px rgba(0, 0, 0, 0.32));
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.popoverAction {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-2) var(--space-2);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.popoverAction:hover {
+  background: var(--control-bg-hover);
+}
+
+.popoverDivider {
+  height: 1px;
+  margin: var(--space-1) 0;
+  background: var(--border-subtle);
+}
+
+.popoverSectionTitle {
+  padding: 2px var(--space-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.popoverEmpty {
+  padding: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.popoverHistoryList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.popoverHistoryItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 4px var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-2);
+}
+
+.popoverHistoryThumb {
+  width: 36px;
+  height: 24px;
+  object-fit: cover;
+  border-radius: 4px;
+  border: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.diskWarnPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 2px var(--space-2);
+  border: 1px solid var(--status-warn-border);
+  border-radius: var(--radius-sm);
+  background: var(--status-warn-bg);
+  color: var(--status-warn);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.diskWarnPill:hover {
+  filter: brightness(1.06);
+}
+
+.popoverHistoryLabel {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  font-family: var(--font-mono);
+  color: var(--text-secondary);
+}
+
+.popoverPinBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--control-bg);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.popoverPinBtn:hover {
+  background: var(--control-bg-hover);
+  border-color: var(--border-strong);
+}
+
+.popoverNotice {
+  padding: 4px var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--accent-primary, var(--text-secondary));
 }

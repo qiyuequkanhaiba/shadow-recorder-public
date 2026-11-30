@@ -251,6 +251,39 @@ export interface OperationCompatibilityDiagnostic {
   message: string;
 }
 
+export type SessionCapabilitySourceKind =
+  | 'active'
+  | 'nativeHistorical'
+  | 'diskReadOnly'
+  | 'legacyStep'
+  | 'futureSchema';
+
+/** Fields the currently opened session can persist through updateTestSessionOperation. */
+export type EditableOperationField =
+  | 'title'
+  | 'resultSummary'
+  | 'selectedOutcomeStatus'
+  | 'selectedTransitionId'
+  | 'ignored'
+  | 'businessAlias'
+  | 'note';
+
+/**
+ * Explicit read/write boundary for a session. Renderers must use this rather
+ * than inferring mutability from a successful operation query.
+ */
+export interface SessionCapabilities {
+  sessionId?: string;
+  sourceKind: SessionCapabilitySourceKind;
+  canEditMeta: boolean;
+  canMarkDefect: boolean;
+  /** Exporting evidence is intentionally independent from mutation permissions. */
+  canExportPack: boolean;
+  canRebuildOperations: boolean;
+  editableOperationFields: EditableOperationField[];
+  readOnlyReason?: string;
+}
+
 export interface TestSessionOperationTailResult {
   items: TestSessionOperationRecord[];
   nextCursor?: string;
@@ -268,6 +301,12 @@ export interface TestSessionOperationListInput {
   sessionId?: string;
   cursor?: string;
   limit: number;
+  /** Centers the returned page on the operation closest to this wall-clock timestamp. */
+  aroundTimestampMs?: number;
+  /** Inclusive wall-clock timestamp range; may be combined with cursor pagination. */
+  windowStartMs?: number;
+  /** Inclusive wall-clock timestamp range; may be combined with cursor pagination. */
+  windowEndMs?: number;
 }
 
 export interface TestSessionOperationRebuildInput {

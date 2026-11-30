@@ -43,6 +43,8 @@ export function useSessionStepsAndOperations(
                 precisionLevel: row.precisionLevel ?? row.precision_level,
                 processName: row.processName ?? row.process_name,
                 process_name: row.process_name ?? row.processName,
+                frameworkId: row.frameworkId ?? row.framework_id,
+                framework_id: row.framework_id ?? row.frameworkId,
                 windowTitle: row.windowTitle ?? row.window_title,
                 window_title: row.window_title ?? row.windowTitle,
                 controlName: row.controlName ?? row.control_name,

@@ -2467,6 +2467,8 @@ mod history_retention_tests {
                 start_ms: 900,
                 end_ms: 5100,
                 label: Some("defect-1".to_string()),
+                defect_id: Some("defect-1".to_string()),
+                severity: Some("major".to_string()),
             });
 
         let mut segments = Vec::new();

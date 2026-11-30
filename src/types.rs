@@ -7,11 +7,13 @@ use crate::config::{
     DEFAULT_ADAPTIVE_LATENCY_HIGH_MS, DEFAULT_ADAPTIVE_LATENCY_LOW_MS,
     DEFAULT_ADAPTIVE_MAX_QUALITY, DEFAULT_ADAPTIVE_MIN_QUALITY, DEFAULT_ADAPTIVE_QUALITY_ENABLED,
     DEFAULT_ADAPTIVE_STEP_DOWN, DEFAULT_ADAPTIVE_STEP_UP, DEFAULT_ADAPTIVE_TARGET_IMAGE_KB,
-    DEFAULT_CAPTURE_REUSE_ENABLED, DEFAULT_DEBOUNCE_MS, DEFAULT_MAX_BUFFER_BYTES,
-    DEFAULT_MAX_STEPS, DEFAULT_OPERATION_BUILDER_ENABLED, DEFAULT_OPERATION_REVIEW_V2_ENABLED,
+    DEFAULT_AUDIO_CAPTURE_ENABLED, DEFAULT_CAPTURE_REUSE_ENABLED, DEFAULT_DEBOUNCE_MS,
+    DEFAULT_MAX_BUFFER_BYTES, DEFAULT_MAX_STEPS, DEFAULT_MICROPHONE_CAPTURE_ENABLED,
+    DEFAULT_OPERATION_BUILDER_ENABLED, DEFAULT_OPERATION_REVIEW_V2_ENABLED,
     DEFAULT_SEMANTIC_PLAINTEXT_INPUT_ENABLED, DEFAULT_SEMANTIC_RECORDING_ENABLED,
-    DEFAULT_STRICT_BACKEND, DEFAULT_THUMB_WEBP_QUALITY, DEFAULT_UIA_OBSERVER_ENABLED,
-    DEFAULT_WEBP_QUALITY, DeltaMode, InputMode, RecorderConfig, StreamPayloadMode, TransportMode,
+    DEFAULT_STRICT_BACKEND, DEFAULT_SYSTEM_AUDIO_ENABLED, DEFAULT_THUMB_WEBP_QUALITY,
+    DEFAULT_UIA_OBSERVER_ENABLED, DEFAULT_WEBP_QUALITY, DeltaMode, InputMode, RecorderConfig,
+    StreamPayloadMode, TransportMode,
 };
 use crate::metrics::RecorderMetrics;
 use crate::privacy::MaskRegion;
@@ -169,11 +171,13 @@ impl From<StepData> for JsStepData {
 #[napi(object)]
 #[derive(Debug, Clone, Default)]
 pub struct JsMaskRegion {
-    pub x: u32,
-    pub y: u32,
+    pub x: i32,
+    pub y: i32,
     pub width: u32,
     pub height: u32,
     pub label: String,
+    pub enabled: Option<bool>,
+    pub display_id: Option<String>,
 }
 
 impl From<JsMaskRegion> for MaskRegion {
@@ -184,6 +188,8 @@ impl From<JsMaskRegion> for MaskRegion {
             width: value.width,
             height: value.height,
             label: value.label,
+            enabled: value.enabled.unwrap_or(true),
+            display_id: value.display_id,
         }
     }
 }
@@ -224,6 +230,10 @@ pub struct JsRecorderConfig {
     pub excluded_window_title_keywords: Option<Vec<String>>,
     pub excluded_process_names: Option<Vec<String>>,
     pub mask_regions: Option<Vec<JsMaskRegion>>,
+    pub audio_capture_enabled: Option<bool>,
+    pub system_audio_enabled: Option<bool>,
+    pub microphone_capture_enabled: Option<bool>,
+    pub microphone_device_name: Option<String>,
 }
 
 impl Default for JsRecorderConfig {
@@ -263,6 +273,10 @@ impl Default for JsRecorderConfig {
             excluded_window_title_keywords: Some(Vec::new()),
             excluded_process_names: Some(Vec::new()),
             mask_regions: Some(Vec::new()),
+            audio_capture_enabled: Some(DEFAULT_AUDIO_CAPTURE_ENABLED),
+            system_audio_enabled: Some(DEFAULT_SYSTEM_AUDIO_ENABLED),
+            microphone_capture_enabled: Some(DEFAULT_MICROPHONE_CAPTURE_ENABLED),
+            microphone_device_name: None,
         }
     }
 }
@@ -355,6 +369,16 @@ impl From<JsRecorderConfig> for RecorderConfig {
                 .into_iter()
                 .map(Into::into)
                 .collect(),
+            audio_capture_enabled: value
+                .audio_capture_enabled
+                .unwrap_or(DEFAULT_AUDIO_CAPTURE_ENABLED),
+            system_audio_enabled: value
+                .system_audio_enabled
+                .unwrap_or(DEFAULT_SYSTEM_AUDIO_ENABLED),
+            microphone_capture_enabled: value
+                .microphone_capture_enabled
+                .unwrap_or(DEFAULT_MICROPHONE_CAPTURE_ENABLED),
+            microphone_device_name: value.microphone_device_name,
         }
         .normalized()
     }
@@ -1175,6 +1199,7 @@ pub struct JsTestSessionDefectMarkInput {
     pub note: Option<String>,
     pub expected: Option<String>,
     pub actual: Option<String>,
+    pub severity: Option<String>,
     pub marked_at_ms: Option<f64>,
     pub pre_window_seconds: Option<u32>,
     pub post_window_seconds: Option<u32>,
@@ -1183,6 +1208,8 @@ pub struct JsTestSessionDefectMarkInput {
 #[napi(object)]
 pub struct JsTestSessionDefectMarkRecord {
     pub event: JsTestSessionEventRecord,
+    pub defect_id: Option<String>,
+    pub severity: Option<String>,
     pub marked_at_ms: f64,
     pub window_start_ms: f64,
     pub window_end_ms: f64,
@@ -1606,6 +1633,7 @@ impl From<JsTestSessionDefectMarkInput> for TestSessionDefectMarkInput {
             note: value.note,
             expected: value.expected,
             actual: value.actual,
+            severity: value.severity,
             marked_at_ms: value.marked_at_ms.map(|ms| ms.max(0.0) as u64),
             pre_window_seconds: value.pre_window_seconds,
             post_window_seconds: value.post_window_seconds,
@@ -1617,6 +1645,8 @@ impl From<TestSessionDefectMarkRecord> for JsTestSessionDefectMarkRecord {
     fn from(value: TestSessionDefectMarkRecord) -> Self {
         Self {
             event: value.event.into(),
+            defect_id: value.defect_id,
+            severity: value.severity,
             marked_at_ms: value.marked_at_ms as f64,
             window_start_ms: value.window_start_ms as f64,
             window_end_ms: value.window_end_ms as f64,
@@ -1782,6 +1812,34 @@ mod tests {
     }
 
     #[test]
+    fn config_mapping_defaults_audio_off_and_gates_subtoggles() {
+        let default_config: crate::config::RecorderConfig = JsRecorderConfig {
+            audio_capture_enabled: None,
+            system_audio_enabled: None,
+            microphone_capture_enabled: None,
+            microphone_device_name: None,
+            ..JsRecorderConfig::default()
+        }
+        .into();
+        assert!(!default_config.audio_capture_enabled);
+        assert!(!default_config.system_audio_enabled);
+        assert!(!default_config.microphone_capture_enabled);
+
+        let gated_config: crate::config::RecorderConfig = JsRecorderConfig {
+            audio_capture_enabled: Some(false),
+            system_audio_enabled: Some(true),
+            microphone_capture_enabled: Some(true),
+            microphone_device_name: Some("   ".to_string()),
+            ..JsRecorderConfig::default()
+        }
+        .into();
+        assert!(!gated_config.audio_capture_enabled);
+        assert!(!gated_config.system_audio_enabled);
+        assert!(!gated_config.microphone_capture_enabled);
+        assert_eq!(gated_config.microphone_device_name, None);
+    }
+
+    #[test]
     fn config_mapping_respects_capture_reuse_override() {
         let config: crate::config::RecorderConfig = JsRecorderConfig {
             capture_reuse_enabled: Some(false),
@@ -1828,11 +1886,13 @@ mod tests {
             excluded_window_title_keywords: Some(vec!["Password".to_string()]),
             excluded_process_names: Some(vec!["secret.exe".to_string()]),
             mask_regions: Some(vec![JsMaskRegion {
-                x: 1,
+                x: -10,
                 y: 2,
                 width: 3,
                 height: 4,
                 label: "token".to_string(),
+                enabled: Some(true),
+                display_id: Some("display-left".to_string()),
             }]),
             ..JsRecorderConfig::default()
         }

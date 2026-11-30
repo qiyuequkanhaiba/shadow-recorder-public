@@ -397,6 +397,7 @@ fn defect_workflow_marks_rebuilds_renders_and_exports_pack() {
             note: Some("保存后金额未刷新".to_string()),
             expected: Some("金额刷新为最新值".to_string()),
             actual: Some("金额仍显示旧值".to_string()),
+            severity: None,
         })
     }
     .expect("mark defect");
@@ -1723,6 +1724,8 @@ fn start_copies_staged_video_privacy_onto_the_session() {
             width: 40,
             height: 24,
             label: "token".to_string(),
+            enabled: true,
+            display_id: None,
         }],
     );
 

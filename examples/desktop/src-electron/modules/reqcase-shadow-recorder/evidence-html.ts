@@ -84,11 +84,11 @@ export function renderEvidenceHtml(payload: EvidenceHtmlPayload): string {
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeHtml(payload.session.name ?? payload.session.sessionId)} 证据回放</title>
   <style>
-    :root { color-scheme: dark; --bg: #0b1117; --panel: #121c24; --line: rgba(161, 180, 196, 0.18); --text: #edf3f8; --muted: #9db0c0; --accent: #4ec2ff; --accent-soft: rgba(78, 194, 255, 0.18); }
+    :root { color-scheme: dark; --bg: #090b10; --panel: #131720; --line: rgba(148, 163, 184, 0.2); --text: #f1f5f9; --muted: #94a3b8; --accent: #2563eb; --accent-soft: rgba(37, 99, 235, 0.18); }
     * { box-sizing: border-box; }
-    body { margin: 0; font-family: "Segoe UI", "Microsoft YaHei", sans-serif; background: radial-gradient(circle at top left, rgba(78, 194, 255, 0.14), transparent 28%), linear-gradient(180deg, #0b1117 0%, #0e141b 100%); color: var(--text); }
+    body { margin: 0; font-family: "Segoe UI", "Microsoft YaHei", sans-serif; background: radial-gradient(circle at top left, rgba(37, 99, 235, 0.12), transparent 28%), linear-gradient(180deg, #090b10 0%, #0d1119 100%); color: var(--text); }
     main { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(340px, 0.95fr); gap: 18px; min-height: 100vh; padding: 18px; }
-    section { background: rgba(18, 28, 36, 0.92); border: 1px solid var(--line); border-radius: 18px; padding: 16px; box-shadow: 0 18px 44px rgba(0, 0, 0, 0.24); }
+    section { background: rgba(19, 23, 32, 0.94); border: 1px solid var(--line); border-radius: 18px; padding: 16px; box-shadow: 0 18px 44px rgba(0, 0, 0, 0.24); }
     .hero, .panel-stack { display: grid; gap: 12px; }
     .hero-header, .panel-header { display: flex; justify-content: space-between; gap: 12px; align-items: center; }
     .hero-header h1, .panel-header h2, .panel-header h3 { margin: 0; }
@@ -105,7 +105,7 @@ export function renderEvidenceHtml(payload: EvidenceHtmlPayload): string {
     .filter-item.checkbox { display: flex; align-items: center; gap: 8px; }
     .scroll-list { display: grid; gap: 8px; max-height: 260px; overflow: auto; padding-right: 4px; }
     .list-button { width: 100%; text-align: left; border: 1px solid var(--line); background: rgba(255, 255, 255, 0.03); color: var(--text); border-radius: 14px; padding: 10px 12px; cursor: pointer; }
-    .list-button.active { border-color: rgba(78, 194, 255, 0.5); background: var(--accent-soft); }
+    .list-button.active { border-color: rgba(37, 99, 235, 0.6); background: var(--accent-soft); }
     .list-button strong, .list-button small { display: block; margin-bottom: 2px; }
     .list-button small { color: var(--muted); }
     @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }

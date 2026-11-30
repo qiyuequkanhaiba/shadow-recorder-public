@@ -1,7 +1,15 @@
-import type { ReplayStepGenerateResult, StructuredStepContext } from '../../../types/contracts';
+import type {
+  OperationReplayContext,
+  OperationReplayDefectContext,
+  ReplayStepGenerateResult,
+  StructuredStepContext,
+} from '../../../types/contracts';
 
 export interface ReplayStepInput {
   contexts: StructuredStepContext[];
+  operations?: OperationReplayContext[];
+  defect?: OperationReplayDefectContext;
+  templateFormat?: 'plain' | 'markdown' | 'zentao' | 'jira';
   aiEnabled?: boolean;
   privacyAcknowledgedAt?: string;
 }
@@ -58,6 +66,16 @@ export function createMockReplayStepProvider(): ReplayStepProvider {
   return {
     name: 'mock',
     async generate(input): Promise<ReplayStepResult> {
+      const activeOps = (input.operations ?? [])
+        .filter((op) => !op.ignored)
+        .map(sanitizeOperationForAi);
+      if (activeOps.length > 0) {
+        return {
+          provider: 'mock',
+          generatedAtMs: Date.now(),
+          steps: formatMockOperationSteps(activeOps, sanitizeDefectForAi(input.defect)),
+        };
+      }
       return {
         provider: 'mock',
         generatedAtMs: Date.now(),
@@ -83,7 +101,7 @@ export function createOpenAiCompatibleReplayStepProvider(
         const response = await fetchImpl(endpoint, {
           method: 'POST',
           headers: buildOpenAiCompatibleHeaders(config),
-          body: JSON.stringify(buildChatCompletionPayload(config.model, input.contexts)),
+          body: JSON.stringify(buildChatCompletionPayload(config.model, input)),
           signal: controller.signal,
         });
 
@@ -143,7 +161,74 @@ function buildOpenAiCompatibleHeaders(config: OpenAiCompatibleConfig): Record<st
   return headers;
 }
 
-function buildChatCompletionPayload(model: string, contexts: StructuredStepContext[]): Record<string, unknown> {
+function sanitizeAiText(value?: string): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  if (!trimmed) return undefined;
+  // Strip base64 / data-URI payloads if accidentally present in notes.
+  return trimmed.replace(/data:image\/[a-zA-Z0-9+.-]+;base64,[A-Za-z0-9+/=]+/g, '[redacted-image]');
+}
+
+export function sanitizeOperationForAi(op: OperationReplayContext): OperationReplayContext {
+  return {
+    operationId: String(op.operationId),
+    sequence: Number.isFinite(op.sequence) ? op.sequence : 0,
+    title: sanitizeAiText(op.title) ?? '未命名操作',
+    businessAlias: sanitizeAiText(op.businessAlias),
+    actionKind: sanitizeAiText(op.actionKind) ?? 'unknown',
+    targetName: sanitizeAiText(op.targetName),
+    resultSummary: sanitizeAiText(op.resultSummary),
+    outcomeStatus: sanitizeAiText(op.outcomeStatus),
+    manualNote: sanitizeAiText(op.manualNote),
+    processName: sanitizeAiText(op.processName),
+    windowTitle: sanitizeAiText(op.windowTitle),
+    relativeMsFromSessionStart:
+      typeof op.relativeMsFromSessionStart === 'number' && Number.isFinite(op.relativeMsFromSessionStart)
+        ? op.relativeMsFromSessionStart
+        : undefined,
+  };
+}
+
+export function sanitizeDefectForAi(
+  defect?: OperationReplayDefectContext,
+): OperationReplayDefectContext | undefined {
+  if (!defect) return undefined;
+  return {
+    sessionName: sanitizeAiText(defect.sessionName),
+    note: sanitizeAiText(defect.note),
+    expected: sanitizeAiText(defect.expected),
+    actual: sanitizeAiText(defect.actual),
+    severity: defect.severity,
+  };
+}
+
+function buildChatCompletionPayload(model: string, input: ReplayStepInput): Record<string, unknown> {
+  const activeOps = (input.operations ?? [])
+    .filter((op) => !op.ignored)
+    .map(sanitizeOperationForAi);
+
+  if (activeOps.length > 0) {
+    return {
+      model,
+      temperature: 0,
+      messages: [
+        {
+          role: 'system',
+          content:
+            'Polish software QA defect reproduction steps using the sanitized operation list, human business aliases/notes, and expected/actual defect details. Return JSON only: {"steps":["..."]}.',
+        },
+        {
+          role: 'user',
+          content: JSON.stringify({
+            templateFormat: input.templateFormat ?? 'plain',
+            defect: sanitizeDefectForAi(input.defect),
+            operations: activeOps,
+          }),
+        },
+      ],
+    };
+  }
+
   return {
     model,
     temperature: 0,
@@ -154,10 +239,32 @@ function buildChatCompletionPayload(model: string, contexts: StructuredStepConte
       },
       {
         role: 'user',
-        content: JSON.stringify({ contexts: contexts.map(stripContextForAi) }),
+        content: JSON.stringify({ contexts: input.contexts.map(stripContextForAi) }),
       },
     ],
   };
+}
+
+function formatMockOperationSteps(
+  operations: OperationReplayContext[],
+  defect?: OperationReplayDefectContext,
+): string[] {
+  const lines = operations.map((op, index) => {
+    const label = op.businessAlias || op.title;
+    const outcome = op.resultSummary ? ` -> ${op.resultSummary}` : '';
+    const note = op.manualNote ? ` (${op.manualNote})` : '';
+    return `${index + 1}. ${label}${outcome}${note}`;
+  });
+  if (defect?.expected || defect?.actual || defect?.note) {
+    lines.push(
+      `[缺陷说明${defect.severity ? `/${defect.severity}` : ''}] ${[
+        defect.note ? `现象: ${defect.note}` : '',
+        defect.expected ? `预期: ${defect.expected}` : '',
+        defect.actual ? `实际: ${defect.actual}` : '',
+      ].filter(Boolean).join('；')}`,
+    );
+  }
+  return lines;
 }
 
 function stripContextForAi(context: StructuredStepContext): StructuredStepContext {

@@ -18,6 +18,8 @@ type TranslationKey =
   | 'config.debounce'
   | 'config.shortcutStart'
   | 'config.shortcutStop'
+  | 'config.shortcutPause'
+  | 'config.shortcutMarkDefect'
   | 'config.shortcutCaptureArea'
   | 'config.shortcutCaptureMonitor'
   | 'config.shortcutCaptureWindow'
@@ -64,6 +66,8 @@ const translations: Record<Language, Record<TranslationKey, string>> = {
     'config.debounce': '防抖 (ms)',
     'config.shortcutStart': '全局快捷键: 开始录制',
     'config.shortcutStop': '全局快捷键: 停止录制',
+    'config.shortcutPause': '全局快捷键: 暂停 / 继续录制',
+    'config.shortcutMarkDefect': '全局快捷键: 标记缺陷片段',
     'config.shortcutCaptureArea': '全局快捷键: 区域截图',
     'config.shortcutCaptureMonitor': '全局快捷键: 截取当前屏幕',
     'config.shortcutCaptureWindow': '全局快捷键: 截取光标下的窗口',
@@ -109,6 +113,8 @@ const translations: Record<Language, Record<TranslationKey, string>> = {
     'config.debounce': 'Debounce (ms)',
     'config.shortcutStart': 'Global Shortcut: Start',
     'config.shortcutStop': 'Global Shortcut: Stop',
+    'config.shortcutPause': 'Global Shortcut: Pause / Resume',
+    'config.shortcutMarkDefect': 'Global Shortcut: Mark Defect',
     'config.shortcutCaptureArea': 'Global Shortcut: Capture Area',
     'config.shortcutCaptureMonitor': 'Global Shortcut: Capture Screen',
     'config.shortcutCaptureWindow': 'Global Shortcut: Capture Window',

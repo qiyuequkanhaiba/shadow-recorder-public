@@ -1,4 +1,14 @@
 import React from 'react';
+import {
+  Maximize2,
+  Minimize2,
+  Pause,
+  Play,
+  SkipBack,
+  SkipForward,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { Button } from '../../ui/Button';
 import { IconButton } from '../../ui/IconButton';
 import type { UseVideoElementControllerResult } from '../player/useVideoElementController';
@@ -54,7 +64,7 @@ export function HistoryTransportDock({
           title={controller.isPlaying ? '暂停播放 (空格)' : '播放视频 (空格)'}
           aria-label={controller.isPlaying ? '暂停' : '播放'}
         >
-          {controller.isPlaying ? '⏸' : '▶'}
+          {controller.isPlaying ? <Pause size={14} aria-hidden="true" /> : <Play size={14} aria-hidden="true" />}
         </Button>
 
         <Button
@@ -75,8 +85,9 @@ export function HistoryTransportDock({
           onClick={onPrevSegment}
           title="切换至上一段"
           aria-label="上一段"
+          icon={<SkipBack size={13} />}
         >
-          ⏮ 上一段
+          上一段
         </Button>
         <Button
           variant="ghost"
@@ -85,8 +96,9 @@ export function HistoryTransportDock({
           onClick={onNextSegment}
           title="切换至下一段"
           aria-label="下一段"
+          icon={<SkipForward size={13} />}
         >
-          下一段 ⏭
+          下一段
         </Button>
       </div>
 
@@ -117,7 +129,7 @@ export function HistoryTransportDock({
           title={controller.isMuted ? '取消静音' : '静音'}
           onClick={controller.toggleMute}
         >
-          <span>{controller.isMuted ? '🔇' : '🔊'}</span>
+          {controller.isMuted ? <VolumeX size={15} aria-hidden="true" /> : <Volume2 size={15} aria-hidden="true" />}
         </IconButton>
         <IconButton
           size="sm"
@@ -125,7 +137,7 @@ export function HistoryTransportDock({
           title="全屏播放"
           onClick={() => controller.toggleFullscreen()}
         >
-          <span>⤢</span>
+          {controller.isFullscreen ? <Minimize2 size={15} aria-hidden="true" /> : <Maximize2 size={15} aria-hidden="true" />}
         </IconButton>
       </div>
     </div>

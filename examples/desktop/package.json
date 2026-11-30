@@ -1,6 +1,6 @@
 {
   "name": "shadow-recorder-desktop-example",
-  "version": "0.1.23",
+  "version": "0.1.24",
   "private": true,
   "author": "ReqCase",
   "description": "Electron + React demo for shadow_recorder napi plugin",
@@ -25,6 +25,7 @@
     "test:recorder-bootstrap-loader": "tsx scripts/recorder-bootstrap-loader-test.ts",
     "test:ipc-validators": "tsx scripts/ipc-validators-test.ts",
     "test:report-export": "tsx scripts/report-export-test.ts",
+    "test:pdf-export-contract": "tsx scripts/pdf-export-contract-test.ts",
     "test:evidence-export": "tsx scripts/evidence-export-test.ts",
     "test:concat-list": "tsx scripts/concat-list-test.ts",
     "test:disk-space": "tsx scripts/disk-space-test.ts",
@@ -34,6 +35,9 @@
     "test:studio-segment-window": "tsx scripts/studio-segment-window-test.ts",
     "test:playback-review": "tsx scripts/playback-review-test.ts",
     "test:screenshot-capture": "tsx scripts/screenshot-capture-test.ts",
+    "test:privacy-mask-x2": "tsx scripts/privacy-mask-x2-test.ts",
+    "test:defect-marks": "tsx scripts/defect-marks-test.ts",
+    "test:evidence-index-sqlite": "tsx scripts/evidence-index-sqlite-test.ts",
     "test:evidence-manifest-v2": "tsx scripts/evidence-manifest-v2-test.ts && tsx scripts/evidence-export-manifest-v2-test.ts",
     "test:recording-smoke": "tsx scripts/recording-smoke-metadata-test.ts && tsx scripts/recording-smoke-test.ts",
     "test:encoding-benchmark": "tsx scripts/encoding-benchmark-test.ts",
@@ -73,6 +77,7 @@
     "pack:msi": "npm run dist:msi",
     "dist": "npm run dist:nsis",
     "test:ai-provider": "tsx scripts/ai-provider-test.ts",
+    "report:windows-compat": "tsx scripts/windows-compat-report.ts",
     "release:preflight": "npm run check:quality && npm run build"
   },
   "build": {

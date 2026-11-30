@@ -1,4 +1,5 @@
 import type { RefObject, SyntheticEvent } from 'react';
+import { Film, Hourglass } from 'lucide-react';
 
 import type { ContinuousPlaybackSegment } from '../../components/StudioTimelineDock';
 import styles from './Workbench.module.css';
@@ -44,7 +45,7 @@ export function WorkbenchViewportContent(props: WorkbenchViewportContentProps) {
   } else if (props.isInitialLoading) {
     content = (
       <div className={styles.centerState} role="status">
-        <div className={styles.emptyIcon} aria-hidden="true">⌛</div>
+        <div className={styles.emptyIcon} aria-hidden="true"><Hourglass size={26} /></div>
         <h3 className={styles.stateTitle}>正在读取录像切片…</h3>
         <p className={styles.stateSub}>正在同步最近录制片段数据</p>
       </div>
@@ -80,7 +81,7 @@ export function WorkbenchViewportContent(props: WorkbenchViewportContentProps) {
   } else {
     content = (
       <div className={styles.centerState}>
-        <div className={styles.emptyIcon} aria-hidden="true">🎬</div>
+        <div className={styles.emptyIcon} aria-hidden="true"><Film size={26} /></div>
         <h3 className={styles.stateTitle}>暂无可回放录像</h3>
         <p className={styles.stateSub}>等待录制封口后切片就绪</p>
       </div>

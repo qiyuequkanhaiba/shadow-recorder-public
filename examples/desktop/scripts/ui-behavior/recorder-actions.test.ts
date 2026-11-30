@@ -4,6 +4,8 @@ import {
   installMockShadowRecorderBridge,
 } from './test-env';
 import { strict as assert } from 'node:assert';
+import { readdirSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import React from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { DEFAULT_CONFIG } from '../../src-react/lib/tuning-advisor';
@@ -11,11 +13,19 @@ import { selectionToWallClockRange } from '../../src-react/lib/export-range';
 import type { ContinuousPlaybackSegment } from '../../src-react/components/StudioTimelineDock';
 import { countUnsavedConfigChanges } from '../../src-react/app/config-baseline';
 import { RecordingReviewPanel } from '../../src-react/features/evidence/RecordingReviewPanel';
+import { ReviewDefectForm } from '../../src-react/features/evidence/ReviewDefectForm';
+import { ReviewOperationsList } from '../../src-react/features/evidence/ReviewOperationsList';
+import { ReviewReproModal } from '../../src-react/features/evidence/ReviewReproModal';
+import { PrivacySettingsPanel } from '../../src-react/features/privacy/PrivacySettingsPanel';
+import { CaptureSettingsSection } from '../../src-react/features/settings/CaptureSettingsSection';
+import { TopBar } from '../../src-react/app/TopBar';
 import { OperationUpdateInputSchema } from '../../src-electron/modules/reqcase-shadow-recorder/operation-ipc-validators';
 import { normalizeOperationRecord } from '../../src-react/lib/operation-adapter';
 import { RecorderPlaybackStage } from '../../src-react/components/RecorderPlaybackStage';
 import { RecorderPage } from '../../src-react/pages/RecorderPage';
-import type { TestSessionPlaybackFocus } from '../../types/contracts';
+import { ConfirmDialog } from '../../src-react/ui/ConfirmDialog';
+import { GlobalErrorBanner } from '../../src-react/app/GlobalErrorBanner';
+import type { RecorderConfigPayload, TestSessionPlaybackFocus } from '../../types/contracts';
 
 async function flushMicrotasks(): Promise<void> {
   await act(async () => {
@@ -310,6 +320,7 @@ async function testCase5SaveSuccessAndInFlightEdits(): Promise<void> {
   const debounceInput = screen.getByLabelText(/防抖/);
   await act(async () => {
     fireEvent.change(debounceInput, { target: { value: '180' } });
+    fireEvent.blur(debounceInput);
   });
   await flushMicrotasks();
 
@@ -356,6 +367,7 @@ async function testCase5SaveSuccessAndInFlightEdits(): Promise<void> {
   const reDebounceInput = screen.getByLabelText(/防抖/);
   await act(async () => {
     fireEvent.change(reDebounceInput, { target: { value: '240' } });
+    fireEvent.blur(reDebounceInput);
   });
   await flushMicrotasks();
   assert.ok(screen.getByText('有 1 项未保存'));
@@ -367,6 +379,7 @@ async function testCase5SaveSuccessAndInFlightEdits(): Promise<void> {
   // 保存请求在途期间用户又改了一个字段
   const windowInput = screen.getByLabelText(/最大录制时长/);
   fireEvent.change(windowInput, { target: { value: '300' } });
+  fireEvent.blur(windowInput);
 
   // 放行在途保存
   resolveInFlight!();
@@ -393,6 +406,7 @@ async function testCase6SetConfigRejectionAndDiscard(): Promise<void> {
   const debounceInput = screen.getByLabelText(/防抖/);
   await act(async () => {
     fireEvent.change(debounceInput, { target: { value: '160' } });
+    fireEvent.blur(debounceInput);
   });
   await flushMicrotasks();
 
@@ -444,6 +458,7 @@ async function testCase7SetConfigSucceedsThenStartFails(): Promise<void> {
   const debounceInput = screen.getByLabelText(/防抖/);
   await act(async () => {
     fireEvent.change(debounceInput, { target: { value: '210' } });
+    fireEvent.blur(debounceInput);
   });
   await flushMicrotasks();
 
@@ -512,7 +527,7 @@ async function testCase8ApplyProfileSetConfigSucceedsThenSetSettingsFails(): Pro
 
   // setConfig 成功，基线已经更新为 nextConfig，未保存为 0，同时显示了 setSettings 的错误
   assert.ok(screen.getByText('配置已同步'));
-  assert.ok(screen.getByText(/permission denied/));
+  assert.ok(screen.getAllByText(/permission denied/).length >= 1);
 
   cleanup();
 }
@@ -625,6 +640,10 @@ async function testCase10ConfirmDeleteRespectsHiddenSelectedIds(): Promise<void>
     fireEvent.click(deleteBtn);
   });
   await flushMicrotasks();
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '删除会话' }));
+  });
+  await flushMicrotasks();
 
   // 确认传给 bridge.deleteTestSession 的 sessionIds 包含被搜索隐藏的 Alpha 以及可见的 Beta
   const deleteCalls = bridge.callsFor('deleteTestSession');
@@ -686,6 +705,10 @@ async function testCase11PartialDeleteRetainsSkippedIdsAndShowsToast(): Promise<
   const deleteBtn = screen.getByRole('button', { name: /删除所选/ });
   await act(async () => {
     fireEvent.click(deleteBtn);
+  });
+  await flushMicrotasks();
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '删除会话' }));
   });
   await flushMicrotasks();
 
@@ -765,6 +788,10 @@ async function testPartialDeleteCrossFilterRevealsSkippedAndKeyboardSessionRow()
 
   await act(async () => {
     fireEvent.click(screen.getByRole('button', { name: /删除所选/ }));
+  });
+  await flushMicrotasks();
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '删除会话' }));
   });
   await flushMicrotasks();
 
@@ -1347,6 +1374,630 @@ async function testOperationReviewDiagnosticsBanner(): Promise<void> {
   cleanup();
 }
 
+async function testConfirmDialogFocusAndStableEscape(): Promise<void> {
+  let open = true;
+  let busy = false;
+  let cancelCalls = 0;
+  const onCancel = () => { cancelCalls += 1; };
+  const view = render(React.createElement(ConfirmDialog, {
+    open,
+    title: '删除记录？',
+    description: '此操作不可撤销。',
+    busy,
+    onCancel,
+    onConfirm: () => {},
+  }));
+  await flushMicrotasks();
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+  assert.ok(dialog);
+  const [cancelButton, confirmButton] = Array.from(dialog.querySelectorAll<HTMLButtonElement>('button'));
+  assert.ok(cancelButton);
+  assert.ok(confirmButton);
+  assert.equal(cancelButton.textContent, '取消');
+  assert.equal(confirmButton.textContent, '确认');
+  assert.equal(document.activeElement, cancelButton);
+  assert.notEqual(dialog.getAttribute('aria-labelledby'), 'confirm-dialog-title');
+  assert.notEqual(dialog.getAttribute('aria-describedby'), 'confirm-dialog-description');
+  confirmButton.focus();
+  busy = true;
+  view.rerender(React.createElement(ConfirmDialog, {
+    open, title: '删除记录？', description: '此操作不可撤销。', busy, onCancel: () => { cancelCalls += 1; }, onConfirm: () => {},
+  }));
+  assert.equal(document.activeElement, confirmButton, 'busy/callback rerender must not steal focus');
+  fireEvent.keyDown(window, { key: 'Escape' });
+  assert.equal(cancelCalls, 0, 'busy dialog must ignore Escape');
+
+  busy = false;
+  view.rerender(React.createElement(ConfirmDialog, {
+    open, title: '删除记录？', description: '此操作不可撤销。', busy, onCancel: () => { cancelCalls += 1; }, onConfirm: () => {},
+  }));
+  await flushMicrotasks();
+  fireEvent.keyDown(window, { key: 'Escape' });
+  assert.equal(cancelCalls, 1, 'Escape uses latest cancel callback');
+  cleanup();
+}
+
+async function testGlobalErrorBannerResetsCopyState(): Promise<void> {
+  const originalClipboard = navigator.clipboard;
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: async () => undefined },
+  });
+  const view = render(React.createElement(GlobalErrorBanner, {
+    message: 'first failure',
+    onDismiss: () => {},
+  }));
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: '复制错误' })); });
+  assert.ok(screen.getByText('已复制'));
+  view.rerender(React.createElement(GlobalErrorBanner, {
+    message: 'second failure',
+    onDismiss: () => {},
+  }));
+  await flushMicrotasks();
+  assert.ok(screen.getByRole('button', { name: '复制错误' }));
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: originalClipboard });
+  cleanup();
+}
+
+async function testPrivacyPanelPreservesSecondaryMaskRegions(): Promise<void> {
+  let draftConfig: RecorderConfigPayload = {
+    ...DEFAULT_CONFIG,
+    privacyEnabled: true,
+    maskRegions: [
+      { x: 10, y: 20, width: 100, height: 60, label: '主遮罩' },
+      { x: 400, y: 300, width: 220, height: 90, label: '第二遮罩' },
+    ],
+  };
+
+  function MaskHarness() {
+    const [config, setConfig] = React.useState<RecorderConfigPayload>(draftConfig);
+    draftConfig = config;
+    return React.createElement(PrivacySettingsPanel, {
+      config,
+      setConfig,
+    });
+  }
+
+  render(React.createElement(MaskHarness));
+  await flushMicrotasks();
+
+  const xInput = screen.getByLabelText('X') as HTMLInputElement;
+  await act(async () => {
+    fireEvent.change(xInput, { target: { value: '120' } });
+    fireEvent.blur(xInput);
+  });
+  await flushMicrotasks();
+
+  assert.equal(draftConfig.maskRegions?.length, 2, 'editing 1st mask must preserve secondary regions');
+  assert.equal(draftConfig.maskRegions?.[0]?.x, 120);
+  assert.deepEqual(draftConfig.maskRegions?.[1], {
+    x: 400,
+    y: 300,
+    width: 220,
+    height: 90,
+    label: '第二遮罩',
+  });
+
+  cleanup();
+}
+
+async function testReadOnlyCapabilitiesDisableMutationsAllowExport(): Promise<void> {
+  const session = createMockSession({
+    sessionId: 'session-cap-readonly',
+    name: '只读能力契约会话',
+    status: 'stopped',
+    startedAtMs: 1700000000000,
+  });
+  const op = normalizeOperationRecord(
+    {
+      operationId: 'op-cap-1',
+      sessionId: session.sessionId,
+      sequence: 1,
+      startedAtMs: 1700000001000,
+      endedAtMs: 1700000001200,
+      relativeMsFromSessionStart: 1000,
+      title: '点击保存',
+      resultSummary: '未确认结果',
+      action: { kind: 'click', target: { name: 'SaveBtn' } },
+      outcome: { status: 'candidate', summary: '待人工确认' },
+    },
+    session.sessionId,
+    0,
+  );
+
+  const bridge = installMockShadowRecorderBridge({ sessions: [session] });
+  (window as any).reqcaseShadowRecorder.getTestSessionOperations = async () => ({
+    sessionId: session.sessionId,
+    source: 'historical',
+    sourceVersion: 1,
+    totalCount: 1,
+    hasMore: false,
+    reset: true,
+    nextCursor: undefined,
+    readOnly: true,
+    readOnlyReason: 'Archived read-only pack',
+    capabilities: {
+      sessionId: session.sessionId,
+      source: 'historical',
+      readOnly: true,
+      readOnlyReason: 'Archived read-only pack',
+      canEditOperations: false,
+      canRebuildOperations: false,
+      canMarkDefect: false,
+      canExportPack: true,
+      editableOperationFields: [],
+    },
+    items: [op],
+    diagnostics: [],
+  });
+  (window as any).reqcaseShadowRecorder.getTestSessionCapabilities = async () => ({
+    sessionId: session.sessionId,
+    source: 'historical',
+    readOnly: true,
+    readOnlyReason: 'Archived read-only pack',
+    canEditOperations: false,
+    canRebuildOperations: false,
+    canMarkDefect: false,
+    canExportPack: true,
+    editableOperationFields: [],
+  });
+
+  const { container } = render(
+    React.createElement(RecordingReviewPanel, {
+      session,
+      isRecording: false,
+      enabled: true,
+      onError: () => {},
+      toUiErrorMessage: (err) => String(err),
+    }),
+  );
+  await flushMicrotasks();
+
+  assert.ok(screen.getByText('Archived read-only pack'));
+  const markBtn = screen.getByRole('button', { name: '标记问题时间窗' }) as HTMLButtonElement;
+  const rebuildBtn = screen.getByRole('button', { name: '重建语义' }) as HTMLButtonElement;
+  const exportBtn = screen.getByRole('button', { name: '导出缺陷证据包' }) as HTMLButtonElement;
+
+  const opRow = container.querySelector('[data-operation-id="op-cap-1"]') as HTMLElement;
+  assert.ok(opRow);
+  await act(async () => {
+    fireEvent.click(opRow);
+  });
+  await flushMicrotasks();
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '状态转变' }));
+  });
+  const confirmOutcomeBtn = screen.getByRole('button', { name: '标记为已确认' }) as HTMLButtonElement;
+  assert.equal(confirmOutcomeBtn.disabled, true);
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '证据与编辑' }));
+  });
+  const titleInput = screen.getByLabelText('步骤标题') as HTMLInputElement;
+  const saveMetaBtn = screen.getByRole('button', { name: '保存步骤修订' }) as HTMLButtonElement;
+  const ignoreBtn = screen.getByRole('button', { name: '忽略噪声步骤' }) as HTMLButtonElement;
+  assert.equal(titleInput.disabled, true);
+  assert.equal(saveMetaBtn.disabled, true);
+  assert.equal(ignoreBtn.disabled, true);
+
+  assert.equal(markBtn.disabled, true);
+  assert.equal(rebuildBtn.disabled, true);
+  assert.equal(exportBtn.disabled, false, 'read-only session must still allow exporting defect pack');
+  assert.equal(bridge.callsFor('exportTestDefectPack').length, 0);
+
+  cleanup();
+}
+
+async function testReproModalTemplateSwitchingAndEscape(): Promise<void> {
+  let closeCalls = 0;
+  let copiedText = '';
+  const op = normalizeOperationRecord(
+    {
+      operationId: 'op-repro-1',
+      sessionId: 'session-repro-1',
+      sequence: 1,
+      startedAtMs: 1700000001000,
+      endedAtMs: 1700000001300,
+      relativeMsFromSessionStart: 1000,
+      title: '点击提交订单',
+      resultSummary: '接口返回 500',
+      action: { kind: 'click', target: { name: 'SubmitBtn' } },
+      outcome: { status: 'confirmed', summary: '接口返回 500' },
+    },
+    'session-repro-1',
+    0,
+  );
+
+  render(
+    React.createElement(ReviewReproModal, {
+      isOpen: true,
+      reproText: '1. 点击提交订单',
+      sessionName: '下单回归测试',
+      defectNote: '点击后报错 500',
+      expected: '提交成功',
+      actual: '返回 500 错误',
+      operations: [op],
+      onClose: () => { closeCalls += 1; },
+      onCopy: (text) => { copiedText = text ?? ''; },
+    }),
+  );
+  await flushMicrotasks();
+
+  assert.ok(screen.getByRole('dialog'));
+  await act(async () => {
+    fireEvent.click(screen.getByRole('tab', { name: 'Markdown' }));
+  });
+  assert.match(document.querySelector('pre')?.textContent ?? '', /## 复现步骤/);
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole('tab', { name: '禅道' }));
+  });
+  assert.match(document.querySelector('pre')?.textContent ?? '', /\[步骤\]/);
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole('tab', { name: 'Jira' }));
+  });
+  assert.match(document.querySelector('pre')?.textContent ?? '', /h3\. 复现步骤/);
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '复制全文' }));
+  });
+  assert.match(copiedText, /h3\. 复现步骤/);
+
+  fireEvent.keyDown(window, { key: 'Escape' });
+  assert.equal(closeCalls, 1);
+
+  cleanup();
+}
+
+function testZeroEmojisRemainingInSrcReact(): void {
+  const emojiOrGlyphRe = /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u23F8\u25B6\u23EE\u23ED\u270F\u2715\u25BE\u25B4]/u;
+  const srcReactRoot = path.resolve(process.cwd(), 'src-react');
+  const violations: string[] = [];
+
+  const scanDir = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        scanDir(fullPath);
+      } else if (/\.(ts|tsx)$/.test(entry.name)) {
+        const lines = readFileSync(fullPath, 'utf8').split(/\r?\n/);
+        lines.forEach((line, idx) => {
+          if (emojiOrGlyphRe.test(line)) {
+            violations.push(`${path.relative(srcReactRoot, fullPath)}:${idx + 1}: ${line.trim()}`);
+          }
+        });
+      }
+    }
+  };
+
+  scanDir(srcReactRoot);
+  assert.deepEqual(violations, [], `Unexpected emoji/UI glyph literals in src-react:\n${violations.join('\n')}`);
+}
+
+async function testTopBarLowDiskPillAndScreenshotThumbnails(): Promise<void> {
+  const bridge = installMockShadowRecorderBridge();
+  bridge.overrides.listScreenshotHistory = async () => [
+    {
+      id: 'shot-1',
+      createdAtMs: 1_710_000_000_000,
+      width: 1920,
+      height: 1080,
+      filePath: 'shots/shot-1.png',
+      thumbnailDataUrl: 'data:image/png;base64,iVBORw0KGgo=',
+    },
+  ];
+  let storageClicked = 0;
+
+  render(
+    React.createElement(TopBar, {
+      activeTab: 'main',
+      onSelectTab: () => {},
+      historicalSessionCount: 1,
+      recPillState: 'idle',
+      recPillLabel: '待命',
+      recPillAction: '开始录制',
+      isRecording: false,
+      diskFreeBytes: 512 * 1024 * 1024,
+      diskLowWarning: true,
+      onOpenStorageSettings: () => {
+        storageClicked += 1;
+      },
+      busy: false,
+      onRecPillClick: () => {},
+      onStopClick: () => {},
+      onFloatingIslandClick: () => {},
+      themeResolved: 'dark',
+      themeLabel: '暗色',
+      onCycleTheme: () => {},
+    }),
+  );
+
+  const lowDiskBtn = screen.getByRole('button', { name: /磁盘空间偏低/ });
+  fireEvent.click(lowDiskBtn);
+  assert.equal(storageClicked, 1);
+
+  const shotBtn = screen.getByRole('button', { name: '快速截图' });
+  await act(async () => {
+    fireEvent.click(shotBtn);
+  });
+  await flushMicrotasks();
+
+  const imgs = Array.from(document.querySelectorAll('img'));
+  assert.equal(imgs.some((img) => img.getAttribute('src')?.startsWith('data:image/png')), true);
+  cleanup();
+}
+
+async function testReviewOperationsListVirtualWindowing(): Promise<void> {
+  const originalClientHeight = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+    configurable: true,
+    get() {
+      return 320;
+    },
+  });
+
+  try {
+    const operations = Array.from({ length: 120 }, (_, idx) =>
+      normalizeOperationRecord({
+        operationId: `op-virt-${idx + 1}`,
+        sessionId: 'session-virt',
+        sequence: idx + 1,
+        startedAtMs: 1_710_000_000_000 + idx * 1000,
+        endedAtMs: 1_710_000_000_200 + idx * 1000,
+        title: `虚拟步骤 ${idx + 1}`,
+        resultSummary: '已响应',
+      }),
+    );
+
+    render(
+      React.createElement(ReviewOperationsList, {
+        operations,
+        sessionStartedAtMs: 1_710_000_000_000,
+        selectedOperationId: null,
+        onSelectOperation: () => {},
+        searchQuery: '',
+        onSearchQueryChange: () => {},
+        filterKind: 'all',
+        onFilterKindChange: () => {},
+        onRefresh: () => {},
+        onRebuild: () => {},
+      }),
+    );
+    await flushMicrotasks();
+
+    const container = document.querySelector('[data-virtualized]');
+    assert.ok(container);
+    assert.equal(container.getAttribute('data-virtualized'), 'true');
+    const renderedOps = document.querySelectorAll('[data-operation-id]');
+    assert.ok(renderedOps.length > 0 && renderedOps.length < 40);
+    cleanup();
+  } finally {
+    if (originalClientHeight) {
+      Object.defineProperty(HTMLElement.prototype, 'clientHeight', originalClientHeight);
+    } else {
+      delete (HTMLElement.prototype as { clientHeight?: unknown }).clientHeight;
+    }
+  }
+}
+
+async function testEventDrivenSessionsChangedRefresh(): Promise<void> {
+  const bridge = installMockShadowRecorderBridge();
+  render(React.createElement(RecorderPage));
+  await flushMicrotasks();
+
+  bridge.clearCalls();
+  await act(async () => {
+    bridge.emitSessionsChanged('external-update');
+  });
+  await flushMicrotasks();
+
+  assert.ok(bridge.callsFor('listTestSessions').length >= 1);
+  assert.ok(bridge.callsFor('getRuntimeHealth').length >= 1);
+  cleanup();
+}
+
+async function testStructuredDefectMarksSeverityEditAndDeleteConfirm(): Promise<void> {
+  let editedId = '';
+  let deletedId = '';
+  let severityValue = 'major';
+
+  const mark = {
+    schemaVersion: 1 as const,
+    defectId: 'def-ui-1',
+    sessionId: 'session-ui-x1',
+    severity: 'critical' as const,
+    note: '提交后无提示',
+    expected: '显示成功提示',
+    actual: '静默失败',
+    markedAtMs: 1_710_000_050_000,
+    windowStartMs: 1_710_000_020_000,
+    windowEndMs: 1_710_000_060_000,
+    preWindowSeconds: 30,
+    postWindowSeconds: 10,
+    stepCount: 4,
+    createdAtMs: 1_710_000_050_000,
+    updatedAtMs: 1_710_000_050_000,
+  };
+
+  render(
+    React.createElement(ReviewDefectForm, {
+      note: '默认缺陷备注',
+      onNoteChange: () => {},
+      expected: '',
+      onExpectedChange: () => {},
+      actual: '',
+      onActualChange: () => {},
+      severity: 'major',
+      onSeverityChange: (val) => {
+        severityValue = val;
+      },
+      isDefectMarked: true,
+      preWindowSeconds: 60,
+      postWindowSeconds: 20,
+      onMarkDefect: async () => {},
+      onClearDefect: async () => {},
+      onExportPack: async () => {},
+      onBuildRepro: () => {},
+      defectMarks: [mark],
+      onEditDefectMark: (item) => {
+        editedId = item.defectId;
+      },
+      onDeleteDefectMark: async (defectId) => {
+        deletedId = defectId;
+      },
+      canMarkDefect: true,
+      canExportPack: true,
+      collapsed: false,
+      onToggleCollapse: () => {},
+    }),
+  );
+
+  const select = document.querySelector('select') as HTMLSelectElement | null;
+  assert.ok(select);
+  fireEvent.change(select, { target: { value: 'blocker' } });
+  assert.equal(severityValue, 'blocker');
+
+  fireEvent.click(screen.getByRole('button', { name: '编辑' }));
+  assert.equal(editedId, 'def-ui-1');
+
+  // Open delete confirmation & cancel first
+  fireEvent.click(screen.getByRole('button', { name: '删除' }));
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  assert.equal(deletedId, '');
+
+  // Open delete confirmation & confirm delete
+  fireEvent.click(screen.getByRole('button', { name: '删除' }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '删除标记' }));
+  });
+  await flushMicrotasks();
+  assert.equal(deletedId, 'def-ui-1');
+  cleanup();
+}
+
+async function testPrivacyMaskNegativeCoordsToggleAndWindowExclusion(): Promise<void> {
+  const bridge = installMockShadowRecorderBridge();
+  bridge.overrides.listVisibleWindows = async () => [
+    { id: 'win-1', windowTitle: 'PayPortal Secret', displayId: 'display-1' },
+  ];
+
+  let latestConfig: RecorderConfigPayload = {
+    ...DEFAULT_CONFIG,
+    privacyEnabled: true,
+    maskRegions: [
+      { x: 10, y: 20, width: 100, height: 50, label: '初始遮罩', enabled: true },
+    ],
+    excludedWindowTitleKeywords: [],
+  };
+
+  function Harness() {
+    const [config, setConfig] = React.useState<RecorderConfigPayload>(latestConfig);
+    latestConfig = config;
+    return React.createElement(PrivacySettingsPanel, {
+      config,
+      setConfig,
+    });
+  }
+
+  render(React.createElement(Harness));
+
+  const xInput = screen.getByLabelText('X') as HTMLInputElement;
+  fireEvent.change(xInput, { target: { value: '-640' } });
+  fireEvent.blur(xInput);
+  assert.equal(latestConfig.maskRegions?.[0]?.x, -640);
+
+  fireEvent.click(screen.getByRole('button', { name: '新增遮罩' }));
+  assert.equal(latestConfig.maskRegions?.length, 2);
+
+  // Toggle first mask enabled off
+  const maskCheckbox = screen.getByRole('checkbox', { name: /#1 初始遮罩/ });
+  fireEvent.click(maskCheckbox);
+  assert.equal(latestConfig.maskRegions?.[0]?.enabled, false);
+
+  // Scan visible windows and toggle quick exclusion
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '快速勾选可见窗口排除' }));
+  });
+  await flushMicrotasks();
+  const winCheckbox = screen.getByRole('checkbox', { name: /PayPortal Secret/ });
+  fireEvent.click(winCheckbox);
+  assert.deepEqual(latestConfig.excludedWindowTitleKeywords, ['PayPortal Secret']);
+
+  // Pick negative-coordinate mask interactively from screen
+  bridge.overrides.pickPrivacyMaskRegion = async () => ({
+    x: -1200,
+    y: 80,
+    width: 400,
+    height: 220,
+    displayId: 'display-left',
+    coordinateSpace: 'virtual_desktop',
+    dpiScale: 1.25,
+  });
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '屏幕框选遮罩' }));
+  });
+  await flushMicrotasks();
+  const pickedMask = latestConfig.maskRegions?.[2];
+  assert.equal(pickedMask?.x, -1200);
+  assert.equal(pickedMask?.y, 80);
+  assert.equal(pickedMask?.displayId, 'display-left');
+  assert.equal(pickedMask?.enabled, true);
+  cleanup();
+}
+
+function testOptionalAudioDefaultOffPrivacyConsentGate(): void {
+  let latestConfig: RecorderConfigPayload = {
+    ...DEFAULT_CONFIG,
+  };
+
+  function Harness() {
+    const [config, setConfig] = React.useState<RecorderConfigPayload>(latestConfig);
+    latestConfig = config;
+    return React.createElement(CaptureSettingsSection, {
+      config,
+      setConfig,
+      availableDisplays: [],
+      displaysLoading: false,
+    });
+  }
+
+  render(React.createElement(Harness));
+
+  const consentCheckbox = screen.getByRole('checkbox', {
+    name: /我已了解音频录制将采集本地声音并可能包含敏感语音内容/,
+  }) as HTMLInputElement;
+  const masterToggle = screen.getByRole('checkbox', { name: /启用音频录制/ }) as HTMLInputElement;
+  const systemToggle = screen.getByRole('checkbox', { name: /WASAPI Loopback/ }) as HTMLInputElement;
+  const micToggle = screen.getByRole('checkbox', { name: /麦克风输入/ }) as HTMLInputElement;
+
+  assert.equal(consentCheckbox.checked, false);
+  assert.equal(masterToggle.disabled, true);
+  assert.equal(systemToggle.disabled, true);
+  assert.equal(micToggle.disabled, true);
+
+  // Acknowledge privacy gate -> enables master toggle
+  fireEvent.click(consentCheckbox);
+  assert.ok(latestConfig.audioPrivacyAcknowledgedAt);
+  assert.equal(masterToggle.disabled, false);
+
+  fireEvent.click(masterToggle);
+  fireEvent.click(systemToggle);
+  fireEvent.click(micToggle);
+  assert.equal(latestConfig.audioCaptureEnabled, true);
+  assert.equal(latestConfig.systemAudioEnabled, true);
+  assert.equal(latestConfig.microphoneCaptureEnabled, true);
+
+  // Revoke privacy consent -> coerces audio toggles back to false
+  fireEvent.click(consentCheckbox);
+  assert.equal(latestConfig.audioPrivacyAcknowledgedAt, undefined);
+  assert.equal(latestConfig.audioCaptureEnabled, false);
+  assert.equal(latestConfig.systemAudioEnabled, false);
+  assert.equal(latestConfig.microphoneCaptureEnabled, false);
+  cleanup();
+}
+
 async function main(): Promise<void> {
   await testRecordPauseResumeStopAndIslandActions();
   await testDeleteNotCalledWithoutConfirmation();
@@ -1365,6 +2016,18 @@ async function main(): Promise<void> {
   await testRound2ReviewFocusSeekAutoRebuildAndLegacySteps();
   await testSmokeTabSwitchMountAndSelectSession();
   await testOperationReviewDiagnosticsBanner();
+  await testConfirmDialogFocusAndStableEscape();
+  await testGlobalErrorBannerResetsCopyState();
+  await testPrivacyPanelPreservesSecondaryMaskRegions();
+  await testReadOnlyCapabilitiesDisableMutationsAllowExport();
+  await testReproModalTemplateSwitchingAndEscape();
+  await testTopBarLowDiskPillAndScreenshotThumbnails();
+  await testReviewOperationsListVirtualWindowing();
+  await testEventDrivenSessionsChangedRefresh();
+  await testStructuredDefectMarksSeverityEditAndDeleteConfirm();
+  await testPrivacyMaskNegativeCoordsToggleAndWindowExclusion();
+  testOptionalAudioDefaultOffPrivacyConsentGate();
+  testZeroEmojisRemainingInSrcReact();
   console.log('[ui-behavior:recorder-actions] PASS');
   process.exit(0);
 }

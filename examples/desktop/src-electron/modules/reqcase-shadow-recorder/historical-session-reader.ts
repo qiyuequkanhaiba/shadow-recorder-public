@@ -1,6 +1,11 @@
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
+import {
+  applyHistoricalOperationOverrides,
+  readHistoricalOperationOverrides,
+} from './historical-session-writer';
+
 import type {
   ReqCaseShadowRecorderStep,
   ReqCaseShadowRecorderTestSessionOperationRecord,
@@ -778,6 +783,11 @@ export function readHistoricalSessionOperationsTail(
   session: ReqCaseShadowRecorderTestSessionState,
   cursor?: string,
   limit?: number,
+  timeQuery: {
+    aroundTimestampMs?: number;
+    windowStartMs?: number;
+    windowEndMs?: number;
+  } = {},
 ): ReqCaseShadowRecorderTestSessionOperationTailResult {
   const sessionDir = resolveSessionDir(session);
   if (!sessionDir) {
@@ -846,9 +856,29 @@ export function readHistoricalSessionOperationsTail(
       },
     ];
 
+  const hasFutureSchema = diagnostics.some((diagnostic) => diagnostic.code === 'futureSchema');
+  const effectiveOperations = hasFutureSchema
+    ? finalOperations
+    : applyHistoricalOperationOverrides(finalOperations, readHistoricalOperationOverrides(sessionDir));
+
+  const windowedOperations = effectiveOperations.filter((operation) => {
+    if (timeQuery.windowStartMs !== undefined && operation.startedAtMs < timeQuery.windowStartMs) {
+      return false;
+    }
+    if (timeQuery.windowEndMs !== undefined && operation.startedAtMs > timeQuery.windowEndMs) {
+      return false;
+    }
+    return true;
+  }).sort((left, right) => left.startedAtMs - right.startedAtMs || left.sequence - right.sequence);
+  // A time focus selects a contiguous chronological page around the nearest operation;
+  // it must not reorder the response by distance from the focus point.
+  const operationsForPage = timeQuery.aroundTimestampMs === undefined
+    ? windowedOperations
+    : selectChronologicalSliceAroundTimestamp(windowedOperations, timeQuery.aroundTimestampMs, limit);
+
   return {
     ...buildTailResult(
-      finalOperations.map((operation) => ({ id: operation.operationId, item: operation })),
+      operationsForPage.map((operation) => ({ id: operation.operationId, item: operation })),
       cursor,
       limit,
     ),
@@ -945,6 +975,31 @@ function statSafe(filePath: string): { size: number; isFile: () => boolean } | n
   } catch {
     return null;
   }
+}
+
+export function selectChronologicalSliceAroundTimestamp(
+  operations: ReqCaseShadowRecorderTestSessionOperationRecord[],
+  aroundTimestampMs: number,
+  limit?: number,
+): ReqCaseShadowRecorderTestSessionOperationRecord[] {
+  if (limit === undefined || limit <= 0 || operations.length <= limit) {
+    return operations;
+  }
+  let closestIndex = 0;
+  for (let index = 1; index < operations.length; index += 1) {
+    const current = operations[index]!;
+    const closest = operations[closestIndex]!;
+    const currentDistance = Math.abs(current.startedAtMs - aroundTimestampMs);
+    const closestDistance = Math.abs(closest.startedAtMs - aroundTimestampMs);
+    if (currentDistance < closestDistance
+      || (currentDistance === closestDistance && current.startedAtMs < closest.startedAtMs)) {
+      closestIndex = index;
+    }
+  }
+  const before = Math.floor((limit - 1) / 2);
+  let start = Math.max(0, closestIndex - before);
+  start = Math.min(start, operations.length - limit);
+  return operations.slice(start, start + limit);
 }
 
 function applyLimit<T>(items: T[], limit?: number): T[] {

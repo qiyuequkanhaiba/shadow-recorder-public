@@ -73,6 +73,35 @@
   color: var(--text-primary);
 }
 
+.copyBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.streamSelect {
+  height: 28px;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--control-input-bg);
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+}
+
+.formActions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.hiddenContainer {
+  display: none;
+}
+
+.emptyHeroIcon {
+  color: var(--text-muted);
+}
+
 .actions {
   display: flex;
   align-items: center;

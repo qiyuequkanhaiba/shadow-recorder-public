@@ -1,4 +1,5 @@
 import clsx from 'clsx';
+import { Check, Clock, Scissors } from 'lucide-react';
 
 import styles from '../features/player/Drawer.module.css';
 import { Button } from '../ui/Button';
@@ -55,7 +56,7 @@ export function StudioDrawerDefectTab({
             onClick={() => onCopyText('raw_event', '事件原文', rawText)}
             title="复制事件原文"
           >
-            {copiedKey === 'raw_event' ? '✓ 已复制' : '复制'}
+            {copiedKey === 'raw_event' ? <><Check size={12} aria-hidden="true" /> 已复制</> : '复制'}
           </button>
         </div>
         <p className={clsx(styles.value, styles.rawText)}>
@@ -73,7 +74,8 @@ export function StudioDrawerDefectTab({
       <div className={styles.fieldGroup}>
         <span className={styles.kicker}>缺陷前后窗口</span>
         <div className={styles.windowPill}>
-          ⏱️ 前置 {preWindowSeconds ?? 10} 秒 · 后置 {postWindowSeconds ?? 10} 秒
+          <Clock size={12} aria-hidden="true" />
+          <span>前置 {preWindowSeconds ?? 10} 秒 · 后置 {postWindowSeconds ?? 10} 秒</span>
         </div>
       </div>
 
@@ -92,16 +94,17 @@ export function StudioDrawerDefectTab({
           size="sm"
           onClick={onCopySteps}
         >
-          {copiedKey === 'defect_all' ? '✓ 已复制' : '复制信息'}
+          {copiedKey === 'defect_all' ? <><Check size={12} aria-hidden="true" /> 已复制</> : '复制信息'}
         </Button>
         {onSelectDefectWindowForExport ? (
           <Button
             variant="secondary"
             size="sm"
+            icon={<Scissors size={12} />}
             onClick={onSelectDefectWindowForExport}
             title="将该缺陷前后时间窗口设为导出选区"
           >
-            ✂️ 选定缺陷窗口
+            选定缺陷窗口
           </Button>
         ) : null}
         {onExportSession ? (

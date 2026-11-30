@@ -375,13 +375,29 @@ export function useRecorderDashboardSnapshot(
     };
 
     void load();
-    const interval = window.setInterval(() => {
+    const unbindSessionsChanged = window.reqcaseShadowRecorder.onSessionsChanged?.(() => {
       void load();
-    }, input.isRecording ? 2800 : 7000);
+    });
+    const hasPushUpdates = typeof window.reqcaseShadowRecorder.onSessionsChanged === 'function';
+    // Only poll rapidly while actively recording. When idle with push events available,
+    // skip the legacy 7s background timer completely.
+    const interval =
+      input.isRecording
+        ? window.setInterval(() => {
+          void load();
+        }, 2800)
+        : !hasPushUpdates
+          ? window.setInterval(() => {
+            void load();
+          }, 30_000)
+          : null;
 
     return () => {
       disposed = true;
-      clearInterval(interval);
+      unbindSessionsChanged?.();
+      if (interval !== null) {
+        clearInterval(interval);
+      }
     };
   }, [
     input.enabled,

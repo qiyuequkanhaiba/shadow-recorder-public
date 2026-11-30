@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { TestSessionDisplayTarget } from '../../types/contracts';
 import type { ShowToastFn } from './toast';
@@ -49,7 +49,7 @@ export function useElapsedRecordingClock(input: {
       elapsedMsRef.current += now - last;
       lastElapsedTickRef.current = now;
       setElapsedMs(elapsedMsRef.current);
-    }, 250);
+    }, 1000);
 
     return () => {
       window.clearInterval(timer);
@@ -85,46 +85,51 @@ export function useExportProgressToast(showToast: ShowToastFn): void {
 export function useAvailableDisplays(activeTab: string): {
   availableDisplays: TestSessionDisplayTarget[];
   displaysLoading: boolean;
+  refreshDisplays: () => Promise<void>;
 } {
   const [availableDisplays, setAvailableDisplays] = useState<TestSessionDisplayTarget[]>([]);
   const [displaysLoading, setDisplaysLoading] = useState(true);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
-    let disposed = false;
-
-    const loadDisplays = async (): Promise<void> => {
-      if (!window.reqcaseShadowRecorder.listAvailableDisplays) {
-        if (!disposed) {
-          setAvailableDisplays([]);
-          setDisplaysLoading(false);
-        }
-        return;
-      }
-
-      setDisplaysLoading(true);
-      try {
-        const displays = await window.reqcaseShadowRecorder.listAvailableDisplays();
-        if (!disposed) {
-          setAvailableDisplays(displays);
-        }
-      } catch (loadError) {
-        console.warn('[shadow-recorder] failed to enumerate displays', loadError);
-        if (!disposed) {
-          setAvailableDisplays([]);
-        }
-      } finally {
-        if (!disposed) {
-          setDisplaysLoading(false);
-        }
-      }
-    };
-
-    void loadDisplays();
-
+    mountedRef.current = true;
     return () => {
-      disposed = true;
+      mountedRef.current = false;
     };
-  }, [activeTab]);
+  }, []);
 
-  return { availableDisplays, displaysLoading };
+  const refreshDisplays = useCallback(async (): Promise<void> => {
+    if (!window.reqcaseShadowRecorder.listAvailableDisplays) {
+      if (mountedRef.current) {
+        setAvailableDisplays([]);
+        setDisplaysLoading(false);
+      }
+      return;
+    }
+
+    if (mountedRef.current) {
+      setDisplaysLoading(true);
+    }
+    try {
+      const displays = await window.reqcaseShadowRecorder.listAvailableDisplays();
+      if (mountedRef.current) {
+        setAvailableDisplays(displays);
+      }
+    } catch (loadError) {
+      console.warn('[shadow-recorder] failed to enumerate displays', loadError);
+      if (mountedRef.current) {
+        setAvailableDisplays([]);
+      }
+    } finally {
+      if (mountedRef.current) {
+        setDisplaysLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshDisplays();
+  }, [activeTab, refreshDisplays]);
+
+  return { availableDisplays, displaysLoading, refreshDisplays };
 }

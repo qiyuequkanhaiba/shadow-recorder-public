@@ -1,13 +1,36 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+fn default_mask_enabled() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MaskRegion {
-    pub x: u32,
-    pub y: u32,
+    pub x: i32,
+    pub y: i32,
     pub width: u32,
     pub height: u32,
+    #[serde(default)]
     pub label: String,
+    #[serde(default = "default_mask_enabled")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub display_id: Option<String>,
+}
+
+impl Default for MaskRegion {
+    fn default() -> Self {
+        Self {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+            label: String::new(),
+            enabled: true,
+            display_id: None,
+        }
+    }
 }
 
 pub const DEFAULT_SEMANTIC_LABEL_MAX_CHARS: usize = 120;
@@ -98,16 +121,26 @@ impl PrivacyPolicy {
 }
 
 fn apply_mask_region(rgba: &mut [u8], width: u32, height: u32, region: &MaskRegion) -> bool {
-    if region.width == 0 || region.height == 0 || region.x >= width || region.y >= height {
+    if !region.enabled || region.width == 0 || region.height == 0 {
         return false;
     }
 
-    let end_x = region.x.saturating_add(region.width).min(width);
-    let end_y = region.y.saturating_add(region.height).min(height);
+    let clip_x0 = i64::from(region.x).max(0);
+    let clip_y0 = i64::from(region.y).max(0);
+    let clip_x1 = (i64::from(region.x) + i64::from(region.width)).min(i64::from(width));
+    let clip_y1 = (i64::from(region.y) + i64::from(region.height)).min(i64::from(height));
+    if clip_x1 <= clip_x0 || clip_y1 <= clip_y0 {
+        return false;
+    }
+
+    let start_x = usize::try_from(clip_x0).unwrap_or(0);
+    let start_y = usize::try_from(clip_y0).unwrap_or(0);
+    let end_x = usize::try_from(clip_x1).unwrap_or(0);
+    let end_y = usize::try_from(clip_y1).unwrap_or(0);
     let stride = width as usize;
-    for y in region.y..end_y {
-        for x in region.x..end_x {
-            let offset = ((y as usize * stride) + x as usize) * 4;
+    for y in start_y..end_y {
+        for x in start_x..end_x {
+            let offset = (y * stride + x) * 4;
             rgba[offset] = 0;
             rgba[offset + 1] = 0;
             rgba[offset + 2] = 0;
@@ -155,7 +188,7 @@ fn clip_mask_to_capture(
     capture_width: u32,
     capture_height: u32,
 ) -> Option<(u32, u32, u32, u32)> {
-    if mask.width == 0 || mask.height == 0 {
+    if !mask.enabled || mask.width == 0 || mask.height == 0 {
         return None;
     }
 
@@ -231,6 +264,8 @@ mod tests {
                 width: 2,
                 height: 2,
                 label: "token".to_string(),
+                enabled: true,
+                display_id: None,
             }],
         };
         let mut rgba = vec![255; 3 * 2 * 4];
@@ -245,13 +280,15 @@ mod tests {
         assert_eq!(&rgba[20..24], &[0, 0, 0, 255]);
     }
 
-    fn mask(x: u32, y: u32, width: u32, height: u32) -> MaskRegion {
+    fn mask(x: i32, y: i32, width: u32, height: u32) -> MaskRegion {
         MaskRegion {
             x,
             y,
             width,
             height,
             label: String::new(),
+            enabled: true,
+            display_id: None,
         }
     }
 
@@ -303,6 +340,25 @@ mod tests {
             Some(
                 "drawbox=x=1:y=2:w=3:h=4:color=black:t=fill,drawbox=x=5:y=6:w=7:h=8:color=black:t=fill"
             )
+        );
+    }
+
+    #[test]
+    fn video_privacy_filter_supports_negative_secondary_display_and_skips_disabled() {
+        let mut disabled = mask(-1800, 100, 120, 80);
+        disabled.enabled = false;
+        let left_monitor_mask = mask(-1820, -40, 200, 100);
+        let filter = build_video_privacy_drawbox_filter(
+            true,
+            &[disabled, left_monitor_mask],
+            -1920,
+            -100,
+            1920,
+            1080,
+        );
+        assert_eq!(
+            filter.as_deref(),
+            Some("drawbox=x=100:y=60:w=200:h=100:color=black:t=fill")
         );
     }
 }

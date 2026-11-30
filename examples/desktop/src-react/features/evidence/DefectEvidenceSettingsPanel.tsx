@@ -14,7 +14,7 @@ import type {
   SemanticProfileImportRecord,
 } from '../../../types/contracts';
 import { isSemanticRecordingEnabled } from '../../lib/recorder-page-bindings';
-import { Badge, Button, Field } from '../../ui';
+import { Badge, Button, ConfirmDialog, Field, NumericField } from '../../ui';
 import styles from '../settings/SettingsSection.module.css';
 import {
   SemanticProfileEditor,
@@ -45,11 +45,6 @@ interface ElectronBridgeSettingsApi {
 
 function getApi(): ElectronBridgeSettingsApi {
   return window.reqcaseShadowRecorder as unknown as ElectronBridgeSettingsApi;
-}
-
-function clampSeconds(value: number, min: number, max: number, fallback: number): number {
-  if (!Number.isFinite(value)) return fallback;
-  return Math.min(max, Math.max(min, Math.trunc(value)));
 }
 
 function asProfile(raw: unknown): EditableSemanticProfile | null {
@@ -101,6 +96,7 @@ export function DefectEvidenceSettingsPanel(props: DefectEvidenceSettingsPanelPr
   const [profileStatus, setProfileStatus] = useState('');
   const [profileBusy, setProfileBusy] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
+  const [profileConfirmAction, setProfileConfirmAction] = useState<'remove' | 'clear' | null>(null);
 
   function update<K extends keyof RecorderConfigPayload>(
     key: K,
@@ -342,35 +338,29 @@ export function DefectEvidenceSettingsPanel(props: DefectEvidenceSettingsPanelPr
         </label>
 
         <div className={clsx(styles.fieldGrid, !enabled && styles.sectionDisabled)}>
-          <Field
+          <NumericField
             label="标记前窗口"
-            type="number"
             min={5}
             max={600}
+            step={1}
             unit="秒"
             value={pre}
             disabled={!enabled}
-            onChange={(event) => {
-              update(
-                'defectPreWindowSeconds',
-                clampSeconds(Number(event.target.value), 5, 600, 60),
-              );
+            onValueChange={(value) => {
+              update('defectPreWindowSeconds', Math.trunc(value));
             }}
           />
 
-          <Field
+          <NumericField
             label="标记后窗口"
-            type="number"
             min={0}
             max={300}
+            step={1}
             unit="秒"
             value={post}
             disabled={!enabled}
-            onChange={(event) => {
-              update(
-                'defectPostWindowSeconds',
-                clampSeconds(Number(event.target.value), 0, 300, 20),
-              );
+            onValueChange={(value) => {
+              update('defectPostWindowSeconds', Math.trunc(value));
             }}
           />
         </div>
@@ -407,7 +397,7 @@ export function DefectEvidenceSettingsPanel(props: DefectEvidenceSettingsPanelPr
               variant="ghost"
               size="sm"
               disabled={!enabled || profileBusy || !activeId}
-              onClick={() => void handleRemoveActive()}
+              onClick={() => setProfileConfirmAction('remove')}
             >
               移除当前
             </Button>
@@ -415,7 +405,7 @@ export function DefectEvidenceSettingsPanel(props: DefectEvidenceSettingsPanelPr
               variant="ghost"
               size="sm"
               disabled={!enabled || profileBusy || library.length === 0}
-              onClick={() => void handleClearAll()}
+              onClick={() => setProfileConfirmAction('clear')}
             >
               清空全部
             </Button>
@@ -485,6 +475,22 @@ export function DefectEvidenceSettingsPanel(props: DefectEvidenceSettingsPanelPr
 
         {profileStatus ? <p className={styles.hintText}>{profileStatus}</p> : null}
       </div>
+      <ConfirmDialog
+        open={profileConfirmAction !== null}
+        title={profileConfirmAction === 'clear' ? '清空全部语义画像？' : '移除当前语义画像？'}
+        description={profileConfirmAction === 'clear'
+          ? '这会永久移除已导入的全部语义画像。'
+          : '这会永久移除当前选中的语义画像。'}
+        confirmLabel={profileConfirmAction === 'clear' ? '清空全部' : '移除画像'}
+        busy={profileBusy}
+        onCancel={() => setProfileConfirmAction(null)}
+        onConfirm={() => {
+          const action = profileConfirmAction;
+          setProfileConfirmAction(null);
+          if (action === 'clear') void handleClearAll();
+          if (action === 'remove') void handleRemoveActive();
+        }}
+      />
 
       <div className={styles.section}>
         <p className={styles.hintText}>

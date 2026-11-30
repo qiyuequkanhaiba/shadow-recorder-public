@@ -70,6 +70,10 @@ pub struct ProtectedTimeRange {
     pub start_ms: u64,
     pub end_ms: u64,
     pub label: Option<String>,
+    #[serde(default)]
+    pub defect_id: Option<String>,
+    #[serde(default)]
+    pub severity: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -491,6 +495,7 @@ pub struct TestSessionDefectMarkInput {
     pub note: Option<String>,
     pub expected: Option<String>,
     pub actual: Option<String>,
+    pub severity: Option<String>,
     pub marked_at_ms: Option<u64>,
     pub pre_window_seconds: Option<u32>,
     pub post_window_seconds: Option<u32>,
@@ -547,6 +552,10 @@ pub struct TestSessionStepEditInput {
 #[serde(rename_all = "camelCase")]
 pub struct TestSessionDefectMarkRecord {
     pub event: TestSessionEventRecord,
+    #[serde(default)]
+    pub defect_id: Option<String>,
+    #[serde(default)]
+    pub severity: Option<String>,
     pub marked_at_ms: u64,
     pub window_start_ms: u64,
     pub window_end_ms: u64,

@@ -6,6 +6,7 @@ import { app, Notification } from 'electron';
 import {
   DISK_CHECK_INTERVAL_MS,
   DISK_RECORDING_STOPPED_MESSAGE,
+  MIN_FREE_BYTES_TO_START,
   MIN_FREE_BYTES_WHILE_RECORDING,
   shouldStopForDisk,
 } from './disk-space';
@@ -16,6 +17,7 @@ import {
 } from '../../../types/recording-defaults';
 import {
   appendTestSessionLog,
+  deleteTestDefectMarkRange as nativeDeleteTestDefectMarkRange,
   markTestDefect as nativeMarkTestDefect,
   getTestSessionOperations as nativeGetTestSessionOperations,
   hasTestSessionOperationListApi,
@@ -74,7 +76,23 @@ import {
   createMockReplayStepProvider,
   createOpenAiCompatibleReplayStepProvider,
 } from './ai-provider';
+import {
+  deleteDefectMarkInSession,
+  listCombinedDefectMarks,
+  mergeDefectMarksIntoEvents,
+  normalizeDefectSeverity,
+  updateDefectMarkInSession,
+  upsertDefectMarkInSession,
+} from './defect-marks';
 import { exportTestSessionEvidence } from './evidence-export';
+import {
+  indexExportedEvidence,
+  searchEvidenceIndex as searchSqliteEvidenceIndex,
+} from './evidence-index-sqlite';
+import {
+  assertHistoricalSessionWritable,
+  writeHistoricalOperationOverride,
+} from './historical-session-writer';
 import {
   findHistoricalTestSession,
   findHistoricalVideoSegmentsForTimestamp,
@@ -88,6 +106,7 @@ import {
   readHistoricalSessionVideoSegmentsTail,
   readHistoricalSessionVideoStreams,
   renderHistoricalReproSteps,
+  selectChronologicalSliceAroundTimestamp,
 } from './historical-session-reader';
 import {
   applyAndPersistHistoricalOperationAliases,
@@ -100,6 +119,11 @@ import { buildStructuredStepContext, buildStructuredStepContextFromEvent } from 
 import { exportTuningSnapshot } from './tuning-snapshot';
 import { exportTuningSnapshotInUtilityProcess } from './utility-maintenance';
 import type {
+  DefectMarkDeleteInput,
+  DefectMarkUpdateInput,
+  DefectSeverity,
+  EvidenceIndexSearchQuery,
+  EvidenceIndexSearchResult,
   ReqCaseShadowRecorderConfig,
   ReqCaseShadowRecorderDisplayTarget,
   ReqCaseShadowRecorderExportInput,
@@ -118,6 +142,7 @@ import type {
   ReqCaseShadowRecorderTestSessionOperationRebuildInput,
   ReqCaseShadowRecorderTestSessionOperationRecord,
   ReqCaseShadowRecorderTestSessionOperationTailResult,
+  ReqCaseShadowRecorderSessionCapabilities,
   ReqCaseShadowRecorderTestSessionOperationUpdateInput,
   ReqCaseShadowRecorderTestSessionStartInput,
   ReqCaseShadowRecorderTestSessionState,
@@ -264,6 +289,14 @@ export class ReqCaseShadowRecorderService {
 
   private resolveTestSessionsRoot(): string {
     return path.resolve(this.resolveReportsRoot(), 'test-sessions');
+  }
+
+  private resolveEvidenceIndexDbPath(): string {
+    return path.join(this.resolveReportsRoot(), 'evidence-index.sqlite');
+  }
+
+  public searchEvidenceIndex(query?: EvidenceIndexSearchQuery): EvidenceIndexSearchResult {
+    return searchSqliteEvidenceIndex(this.resolveEvidenceIndexDbPath(), query);
   }
 
   private getNativeSessionsSafe(): ReqCaseShadowRecorderTestSessionState[] {
@@ -884,12 +917,173 @@ export class ReqCaseShadowRecorderService {
     throw new Error('operation detail lookup failed: pagination guard reached');
   }
 
+  public getSessionCapabilities(sessionId?: string): ReqCaseShadowRecorderSessionCapabilities {
+    const requestedSessionId = sessionId?.trim() || undefined;
+    let active: ReqCaseShadowRecorderTestSessionState | null = null;
+    try {
+      active = getActiveTestSession();
+    } catch {
+      // Capability reads must not fail merely because the recorder is unavailable.
+    }
+    if (active && (!requestedSessionId || active.sessionId === requestedSessionId)) {
+      const supportsOperations = hasTestSessionOperationListApi();
+      const supportsOperationEdits = supportsOperations && hasTestSessionOperationUpdateApi();
+      return {
+        sessionId: active.sessionId,
+        sourceKind: supportsOperations ? 'active' : 'legacyStep',
+        canEditMeta: true,
+        canMarkDefect: true,
+        canExportPack: true,
+        canRebuildOperations: supportsOperations && hasTestSessionOperationRebuildApi(),
+        editableOperationFields: supportsOperationEdits
+          ? ['title', 'resultSummary', 'selectedOutcomeStatus', 'selectedTransitionId', 'ignored', 'businessAlias', 'note']
+          : ['title', 'resultSummary', 'note'],
+        readOnlyReason: supportsOperationEdits
+          ? undefined
+          : 'Legacy steps support only title, result summary, and notes.',
+      };
+    }
+
+    const historical = this.findHistoricalSession(requestedSessionId);
+    const nativeKnown = requestedSessionId ? this.isNativeSessionKnown(requestedSessionId) : false;
+    if (historical && !nativeKnown) {
+      const tail = readHistoricalSessionOperationsTail(historical, undefined, 1);
+      const futureSchema = tail.diagnostics?.some((diagnostic) => diagnostic.code === 'futureSchema');
+      if (futureSchema) {
+        return {
+          sessionId: historical.sessionId,
+          sourceKind: 'futureSchema',
+          canEditMeta: false,
+          canMarkDefect: false,
+          canExportPack: true,
+          canRebuildOperations: false,
+          editableOperationFields: [],
+          readOnlyReason: 'This session contains a newer operation schema and is opened read-only.',
+        };
+      }
+      let writableSidecar = false;
+      if (historical.sessionDir) {
+        try {
+          assertHistoricalSessionWritable(historical.sessionDir);
+          writableSidecar = true;
+        } catch {
+          writableSidecar = false;
+        }
+      }
+      return writableSidecar
+        ? {
+          sessionId: historical.sessionId,
+          sourceKind: 'diskReadOnly',
+          canEditMeta: true,
+          canMarkDefect: false,
+          canExportPack: true,
+          canRebuildOperations: false,
+          editableOperationFields: ['title', 'resultSummary', 'ignored', 'businessAlias', 'note'],
+        }
+        : {
+          sessionId: historical.sessionId,
+          sourceKind: 'diskReadOnly',
+          canEditMeta: false,
+          canMarkDefect: false,
+          canExportPack: true,
+          canRebuildOperations: false,
+          editableOperationFields: [],
+          readOnlyReason: 'Historical disk sessions not known by the native recorder are opened read-only.',
+        };
+    }
+
+    if (!requestedSessionId || !nativeKnown) {
+      return {
+        sessionId: requestedSessionId,
+        sourceKind: 'diskReadOnly',
+        canEditMeta: false,
+        canMarkDefect: false,
+        canExportPack: false,
+        canRebuildOperations: false,
+        editableOperationFields: [],
+        readOnlyReason: 'The requested session is unavailable for editing.',
+      };
+    }
+
+    const supportsOperations = hasTestSessionOperationListApi();
+    const supportsOperationEdits = supportsOperations && hasTestSessionOperationUpdateApi();
+    return {
+      sessionId: requestedSessionId,
+      sourceKind: supportsOperations ? 'nativeHistorical' : 'legacyStep',
+      canEditMeta: true,
+      canMarkDefect: true,
+      canExportPack: true,
+      canRebuildOperations: supportsOperations && hasTestSessionOperationRebuildApi(),
+      editableOperationFields: supportsOperationEdits
+        ? ['title', 'resultSummary', 'selectedOutcomeStatus', 'selectedTransitionId', 'ignored', 'businessAlias', 'note']
+        : ['title', 'resultSummary', 'note'],
+      readOnlyReason: supportsOperationEdits
+        ? undefined
+        : 'Legacy steps support only title, result summary, and notes.',
+    };
+  }
+
+  private filterOperationsByTime(
+    result: ReqCaseShadowRecorderTestSessionOperationTailResult,
+    timeQuery: Pick<ReqCaseShadowRecorderTestSessionOperationListInput, 'windowStartMs' | 'windowEndMs'>,
+  ): ReqCaseShadowRecorderTestSessionOperationTailResult {
+    const items = result.items.filter((operation) => (
+      (timeQuery.windowStartMs === undefined || operation.startedAtMs >= timeQuery.windowStartMs)
+      && (timeQuery.windowEndMs === undefined || operation.startedAtMs <= timeQuery.windowEndMs)
+    ));
+    return { ...result, items };
+  }
+
+  private getNativeOperationsInTimeWindow(
+    input: ReqCaseShadowRecorderTestSessionOperationListInput,
+  ): ReqCaseShadowRecorderTestSessionOperationTailResult {
+    const items: ReqCaseShadowRecorderTestSessionOperationRecord[] = [];
+    const diagnostics: NonNullable<ReqCaseShadowRecorderTestSessionOperationTailResult['diagnostics']> = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 200; page += 1) {
+      const result = nativeGetTestSessionOperations(input.sessionId, cursor, 1000);
+      items.push(...result.items);
+      diagnostics.push(...(result.diagnostics ?? []));
+      if (!result.nextCursor || result.nextCursor === cursor) {
+        break;
+      }
+      cursor = result.nextCursor;
+    }
+    const filtered = this.filterOperationsByTime({
+      items,
+      reset: true,
+      totalCount: items.length,
+      diagnostics,
+    }, input);
+    const chronological = [...filtered.items].sort(
+      (left, right) => left.startedAtMs - right.startedAtMs || left.sequence - right.sequence,
+    );
+    const page = input.aroundTimestampMs === undefined
+      ? chronological.slice(0, input.limit)
+      : selectChronologicalSliceAroundTimestamp(
+          chronological,
+          input.aroundTimestampMs,
+          input.limit,
+        );
+    return {
+      ...filtered,
+      items: page,
+      totalCount: filtered.items.length,
+      nextCursor: undefined,
+    };
+  }
+
   public getSessionOperations(
     input: ReqCaseShadowRecorderTestSessionOperationListInput,
   ): ReqCaseShadowRecorderTestSessionOperationTailResult {
     const historical = this.findHistoricalSession(input.sessionId);
+    const timeQuery = {
+      aroundTimestampMs: input.aroundTimestampMs,
+      windowStartMs: input.windowStartMs,
+      windowEndMs: input.windowEndMs,
+    };
     if (input.sessionId && historical && !this.isNativeSessionKnown(historical.sessionId)) {
-      const tail = readHistoricalSessionOperationsTail(historical, input.cursor, input.limit);
+      const tail = readHistoricalSessionOperationsTail(historical, input.cursor, input.limit, timeQuery);
       const sessionDir = historical.sessionDir || '';
       if (sessionDir) {
         const enriched = applyAndPersistHistoricalOperationAliases(sessionDir, tail.items || []);
@@ -907,20 +1101,25 @@ export class ReqCaseShadowRecorderService {
 
     if (!hasNativeListApi) {
       if (historical) {
-        return readHistoricalSessionOperationsTail(historical, input.cursor, input.limit);
+        return readHistoricalSessionOperationsTail(historical, input.cursor, input.limit, timeQuery);
       }
-      return this.buildLegacyOperationsTail(input);
+      return this.filterOperationsByTime(this.buildLegacyOperationsTail(input), timeQuery);
     }
 
     try {
-      const result = nativeGetTestSessionOperations(input.sessionId, input.cursor, input.limit);
+      const hasTimeQuery = input.aroundTimestampMs !== undefined
+        || input.windowStartMs !== undefined
+        || input.windowEndMs !== undefined;
+      const result = hasTimeQuery
+        ? this.getNativeOperationsInTimeWindow(input)
+        : nativeGetTestSessionOperations(input.sessionId, input.cursor, input.limit);
       if (historical && result.items.length === 0 && (result.diagnostics?.length ?? 0) === 0) {
-        return readHistoricalSessionOperationsTail(historical, input.cursor, input.limit);
+        return readHistoricalSessionOperationsTail(historical, input.cursor, input.limit, timeQuery);
       }
       return result;
     } catch (error) {
       if (historical) {
-        return readHistoricalSessionOperationsTail(historical, input.cursor, input.limit);
+        return readHistoricalSessionOperationsTail(historical, input.cursor, input.limit, timeQuery);
       }
       throw error;
     }
@@ -999,7 +1198,15 @@ export class ReqCaseShadowRecorderService {
   ): ReqCaseShadowRecorderTestSessionOperationRecord {
     const historical = this.findHistoricalSession(input.sessionId);
     if (input.sessionId && historical && !this.isNativeSessionKnown(historical.sessionId)) {
-      throw new Error('operation update unavailable: historical disk session is opened read-only.');
+      if (!historical.sessionDir) {
+        throw new Error('operation update unavailable: historical session directory is missing.');
+      }
+      const tail = readHistoricalSessionOperationsTail(historical, undefined, 10_000);
+      const target = tail.items.find((operation) => operation.operationId === input.operationId);
+      if (!target) {
+        throw new Error(`operation update unavailable: operation ${input.operationId} not found.`);
+      }
+      return writeHistoricalOperationOverride(historical.sessionDir, historical.sessionId, input, target);
     }
 
     try {
@@ -1177,20 +1384,165 @@ export class ReqCaseShadowRecorderService {
     note?: string;
     expected?: string;
     actual?: string;
+    severity?: DefectSeverity;
     markedAtMs?: number;
     preWindowSeconds?: number;
     postWindowSeconds?: number;
   } = {}) {
-    // Always forward sessionId so stopped sessions can be marked without requiring active recording.
-    return nativeMarkTestDefect({
-      sessionId: input.sessionId,
+    const severity = normalizeDefectSeverity(input.severity);
+    const sessions = this.listSessions();
+    const targetSession = input.sessionId
+      ? sessions.find((s) => s.sessionId === input.sessionId)
+      : this.getActiveSession() ?? sessions.at(-1);
+    const resolvedSessionId = input.sessionId ?? targetSession?.sessionId;
+    const sessionDir =
+      (resolvedSessionId ? this.resolveManagedSessionDir(resolvedSessionId) : null)
+      ?? targetSession?.sessionDir
+      ?? null;
+
+    let nativeResult: ReturnType<typeof nativeMarkTestDefect>;
+    try {
+      // Always forward sessionId so stopped sessions can be marked without requiring active recording.
+      nativeResult = nativeMarkTestDefect({
+        sessionId: input.sessionId,
+        note: input.note,
+        expected: input.expected,
+        actual: input.actual,
+        severity,
+        markedAtMs: input.markedAtMs,
+        preWindowSeconds: input.preWindowSeconds,
+        postWindowSeconds: input.postWindowSeconds,
+      });
+    } catch (error) {
+      if (!sessionDir || !resolvedSessionId) {
+        throw error;
+      }
+      const markedAtMs = Math.max(1, Math.trunc(input.markedAtMs ?? Date.now()));
+      const preWindowSeconds = Math.max(5, Math.min(600, Math.trunc(input.preWindowSeconds ?? 15)));
+      const postWindowSeconds = Math.max(0, Math.min(300, Math.trunc(input.postWindowSeconds ?? 10)));
+      const windowStartMs = Math.max(0, markedAtMs - preWindowSeconds * 1000);
+      const windowEndMs = markedAtMs + postWindowSeconds * 1000;
+      const defectId = `defect-${markedAtMs}`;
+      upsertDefectMarkInSession(sessionDir, {
+        schemaVersion: 1,
+        defectId,
+        sessionId: resolvedSessionId,
+        severity,
+        note: input.note?.trim() ?? '',
+        expected: input.expected?.trim() || undefined,
+        actual: input.actual?.trim() || undefined,
+        markedAtMs,
+        windowStartMs,
+        windowEndMs,
+        preWindowSeconds,
+        postWindowSeconds,
+        stepCount: 0,
+        createdAtMs: markedAtMs,
+        updatedAtMs: Date.now(),
+        deleted: false,
+      });
+      return {
+        event: {
+          eventId: defectId,
+          sessionId: resolvedSessionId,
+          eventType: 'defect_marked',
+          occurredAtMs: markedAtMs,
+          title: `缺陷标记 [${severity}] ${windowStartMs}-${windowEndMs}`,
+          message: input.note?.trim() || '已标记缺陷',
+        },
+        defectId,
+        severity,
+        markedAtMs,
+        windowStartMs,
+        windowEndMs,
+        preWindowSeconds,
+        postWindowSeconds,
+        note: input.note,
+        expected: input.expected,
+        actual: input.actual,
+        stepCount: 0,
+      };
+    }
+
+    const defectId = String(nativeResult.event?.eventId ?? `defect-${nativeResult.markedAtMs}`);
+    if (sessionDir && resolvedSessionId) {
+      upsertDefectMarkInSession(sessionDir, {
+        schemaVersion: 1,
+        defectId,
+        sessionId: resolvedSessionId,
+        severity,
+        note: (input.note ?? nativeResult.note ?? '').trim(),
+        expected: (input.expected ?? nativeResult.expected)?.trim() || undefined,
+        actual: (input.actual ?? nativeResult.actual)?.trim() || undefined,
+        markedAtMs: nativeResult.markedAtMs,
+        windowStartMs: nativeResult.windowStartMs,
+        windowEndMs: nativeResult.windowEndMs,
+        preWindowSeconds: nativeResult.preWindowSeconds,
+        postWindowSeconds: nativeResult.postWindowSeconds,
+        stepCount: nativeResult.stepCount ?? 0,
+        createdAtMs: nativeResult.markedAtMs,
+        updatedAtMs: Date.now(),
+        deleted: false,
+      });
+    }
+    return {
+      ...nativeResult,
+      defectId,
+      severity,
+    };
+  }
+
+  public listTestDefectMarks(sessionId?: string) {
+    const resolvedId = sessionId?.trim() || this.getActiveSession()?.sessionId || '';
+    if (!resolvedId) {
+      return [];
+    }
+    const sessionDir =
+      this.resolveManagedSessionDir(resolvedId)
+      ?? this.findHistoricalSession(resolvedId)?.sessionDir
+      ?? null;
+    const events = this.getSessionEvents(resolvedId);
+    return listCombinedDefectMarks(sessionDir, resolvedId, events);
+  }
+
+  public updateTestDefectMark(input: DefectMarkUpdateInput) {
+    const sessionDir =
+      this.resolveManagedSessionDir(input.sessionId)
+      ?? this.findHistoricalSession(input.sessionId)?.sessionDir;
+    if (!sessionDir) {
+      throw new Error(`Session directory unavailable for defect update: ${input.sessionId}`);
+    }
+    const capability = this.getSessionCapabilities(input.sessionId);
+    if (!capability.canMarkDefect) {
+      throw new Error(capability.readOnlyReason || '当前会话为只读，无法修改缺陷标记');
+    }
+    return updateDefectMarkInSession(sessionDir, input.defectId, {
       note: input.note,
       expected: input.expected,
       actual: input.actual,
-      markedAtMs: input.markedAtMs,
-      preWindowSeconds: input.preWindowSeconds,
-      postWindowSeconds: input.postWindowSeconds,
+      severity: input.severity,
+      windowStartMs: input.windowStartMs,
+      windowEndMs: input.windowEndMs,
     });
+  }
+
+  public deleteTestDefectMark(input: DefectMarkDeleteInput) {
+    const sessionDir =
+      this.resolveManagedSessionDir(input.sessionId)
+      ?? this.findHistoricalSession(input.sessionId)?.sessionDir;
+    if (!sessionDir) {
+      throw new Error(`Session directory unavailable for defect deletion: ${input.sessionId}`);
+    }
+    const capability = this.getSessionCapabilities(input.sessionId);
+    if (!capability.canMarkDefect) {
+      throw new Error(capability.readOnlyReason || '当前会话为只读，无法删除缺陷标记');
+    }
+    try {
+      nativeDeleteTestDefectMarkRange(input.sessionId, input.defectId);
+    } catch {
+      // Non-native / disk-only historical sessions rely on sidecar protectedRanges recomputation.
+    }
+    return deleteDefectMarkInSession(sessionDir, input.defectId);
   }
 
   private resolveManagedSessionDir(sessionId: string): string | null {
@@ -1361,7 +1713,7 @@ export class ReqCaseShadowRecorderService {
     }
 
     const targetDir = this.resolveEvidenceExportDir(input.targetDir);
-    return exportTestSessionEvidence(
+    const result = await exportTestSessionEvidence(
       {
         ...input,
         sessionId: session.sessionId,
@@ -1369,13 +1721,22 @@ export class ReqCaseShadowRecorderService {
       },
       {
         session,
-        events: this.getSessionEvents(session.sessionId),
+        events: mergeDefectMarksIntoEvents(
+          this.getSessionEvents(session.sessionId),
+          this.listTestDefectMarks(session.sessionId),
+        ),
         operations: this.listExportOperations(session.sessionId),
         videoStreams: this.getSessionVideoStreams(session.sessionId),
         videoSegments: this.getSessionVideoSegments(session.sessionId, undefined, undefined),
       },
       onProgress,
     );
+    try {
+      indexExportedEvidence(this.resolveEvidenceIndexDbPath(), result, session);
+    } catch (indexError) {
+      console.warn('[evidence-index-sqlite] failed to index exported evidence:', indexError);
+    }
+    return result;
   }
 
   public setConfig(config: ReqCaseShadowRecorderConfig): void {
@@ -1505,12 +1866,20 @@ export class ReqCaseShadowRecorderService {
   public async getRuntimeHealth(): Promise<ReqCaseShadowRecorderRuntimeHealth> {
     const paused = this.isPaused();
     const resourceUsage = await this.resourceUsageMonitor.getSnapshot(this.isRecording() && !paused);
+    const storageDir = this.recordingStorageDir();
+    const freeBytes = storageDir ? diskFreeBytes(storageDir) : null;
+    const minToStart = this.currentConfig.minFreeBytesToStart ?? MIN_FREE_BYTES_TO_START;
+    const minWhile = this.currentConfig.minFreeBytesWhileRecording ?? MIN_FREE_BYTES_WHILE_RECORDING;
+    const lowThreshold = Math.max(minToStart, minWhile * 2);
+    const diskLowWarning = freeBytes != null && freeBytes < lowThreshold;
     return buildRuntimeHealthSnapshot({
       recording: this.isRecording(),
       paused,
       config: this.currentConfig,
       metrics: this.getMetrics(),
       resourceUsage,
+      diskFreeBytes: freeBytes,
+      diskLowWarning,
     });
   }
 
@@ -1531,16 +1900,101 @@ export class ReqCaseShadowRecorderService {
 
     return provider.generate({
       contexts: input.contexts ?? [],
+      operations: input.operations,
+      defect: input.defect,
+      templateFormat: input.templateFormat,
       aiEnabled: input.aiEnabled === true || this.currentConfig.aiReplayEnabled === true,
       privacyAcknowledgedAt: input.privacyAcknowledgedAt,
     });
+  }
+
+  /**
+   * Materializes an explicit-session evidence directory and a standalone HTML report
+   * inside it.  Unlike the normal session report export this deliberately does not
+   * archive the directory: BrowserWindow.printToPDF requires a real HTML file that
+   * remains available until printing completes.
+   */
+  public async exportPrintableSessionReport(
+    input: ReqCaseShadowRecorderExportInput,
+  ): Promise<ReqCaseShadowRecorderExportResult> {
+    if (!input.sessionId) {
+      throw new Error('Printable session report requires an explicit sessionId.');
+    }
+    const session = this.listSessions().find((candidate) => candidate.sessionId === input.sessionId);
+    if (!session) {
+      throw new Error(`Requested export session was not found: ${input.sessionId}`);
+    }
+
+    const evidence = await this.exportSessionEvidence({
+      sessionId: session.sessionId,
+      targetDir: this.resolveEvidenceExportDir(input.targetDir),
+      bundleName: input.title,
+      outputMode: 'directory',
+      range: input.range,
+    });
+    if (!evidence.exportDir) {
+      throw new Error('Session evidence directory is unavailable for PDF export.');
+    }
+
+    const withinRange = (timestampMs: number): boolean =>
+      !input.range || (timestampMs >= input.range.startMs && timestampMs <= input.range.endMs);
+    const steps = this.getSessionEvents(session.sessionId)
+      .filter((event) => event.eventType === 'step_captured' && withinRange(event.occurredAtMs))
+      .map((event): ReqCaseShadowRecorderStep => ({
+        id: event.stepId ?? event.eventId,
+        timestampMs: event.occurredAtMs,
+        action: event.action ?? 'step_captured',
+        x: event.x ?? 0,
+        y: event.y ?? 0,
+        windowLeft: event.windowLeft ?? 0,
+        windowTop: event.windowTop ?? 0,
+        windowRight: event.windowRight ?? 1,
+        windowBottom: event.windowBottom ?? 1,
+        processName: event.processName ?? '',
+        windowTitle: event.windowTitle ?? event.title ?? '',
+        // Evidence images are represented by paths in the bundle; the printable
+        // summary remains valid even when the source did not retain a thumbnail.
+        imageWebpBase64: '',
+        captureBackend: event.captureBackend,
+      }));
+    const report = await exportShadowRecorderReport(
+      {
+        ...input,
+        targetDir: evidence.exportDir,
+        generatedAtMs: evidence.generatedAtMs,
+      },
+      steps,
+    );
+    return {
+      ...report,
+      sessionId: evidence.sessionId,
+      outputMode: evidence.outputMode,
+      bundleRootName: evidence.bundleRootName,
+      artifactPath: evidence.artifactPath,
+      exportDir: evidence.exportDir,
+      operationsJsonPath: evidence.operationsJsonPath,
+      generatedAtMs: evidence.generatedAtMs,
+      eventCount: evidence.eventCount,
+      stepEventCount: evidence.stepEventCount,
+      videoStreamCount: evidence.videoStreamCount,
+      videoSegmentCount: evidence.videoSegmentCount,
+      playableVideoSegmentCount: evidence.playableVideoSegmentCount,
+      copiedFileCount: evidence.copiedFileCount,
+      copiedBytes: evidence.copiedBytes,
+    };
   }
 
   public async exportReport(
     input: ReqCaseShadowRecorderExportInput,
   ): Promise<ReqCaseShadowRecorderExportResult> {
     const sessions = this.listSessions();
-    const session = this.getActiveSession() ?? sessions[0];
+    const session = input.sessionId
+      ? sessions.find((candidate) => candidate.sessionId === input.sessionId)
+      : this.getActiveSession() ?? sessions[0];
+
+    if (input.sessionId && !session) {
+      throw new Error(`Requested export session was not found: ${input.sessionId}`);
+    }
 
     if (session) {
       const evidence = await this.exportSessionEvidence({
@@ -1548,6 +2002,7 @@ export class ReqCaseShadowRecorderService {
         targetDir: this.resolveEvidenceExportDir(input.targetDir),
         bundleName: input.title,
         outputMode: 'zip',
+        range: input.range,
       });
 
       return {

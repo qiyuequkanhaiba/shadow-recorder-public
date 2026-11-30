@@ -22,6 +22,7 @@ import type {
   TestSessionOperationRebuildInput,
   TestSessionOperationRecord,
   TestSessionOperationTailResult,
+  SessionCapabilities,
   TestSessionOperationUpdateInput,
   ReportTuningSummary,
   StructuredStepAction,
@@ -32,7 +33,26 @@ import type {
   TuningSnapshotExportInput,
   TuningSnapshotExportResult,
   RecorderTuningProfile,
+  DefectSeverity,
+  StructuredDefectMark,
+  DefectMarkUpdateInput,
+  DefectMarkDeleteInput,
+  EvidenceIndexFileRow,
+  EvidenceIndexSearchQuery,
+  EvidenceIndexSearchResult,
+  EvidenceIndexSessionRow,
 } from '../../../types/contracts';
+
+export type {
+  DefectSeverity,
+  StructuredDefectMark,
+  DefectMarkUpdateInput,
+  DefectMarkDeleteInput,
+  EvidenceIndexFileRow,
+  EvidenceIndexSearchQuery,
+  EvidenceIndexSearchResult,
+  EvidenceIndexSessionRow,
+};
 
 export type ReqCaseShadowRecorderConfig = RecorderConfigPayload;
 export type ReqCaseShadowRecorderStructuredStepAction = StructuredStepAction;
@@ -59,6 +79,7 @@ export type ReqCaseShadowRecorderTestSessionEvidenceExportInput = TestSessionEvi
 export type ReqCaseShadowRecorderTestSessionEvidenceExportResult = TestSessionEvidenceExportResult;
 export type ReqCaseShadowRecorderTestSessionOperationRecord = TestSessionOperationRecord;
 export type ReqCaseShadowRecorderTestSessionOperationTailResult = TestSessionOperationTailResult;
+export type ReqCaseShadowRecorderSessionCapabilities = SessionCapabilities;
 export type ReqCaseShadowRecorderTestSessionOperationDetailInput = TestSessionOperationDetailInput;
 export type ReqCaseShadowRecorderTestSessionOperationListInput = TestSessionOperationListInput;
 export type ReqCaseShadowRecorderTestSessionOperationRebuildInput = TestSessionOperationRebuildInput;
@@ -67,6 +88,13 @@ export type ReqCaseShadowRecorderTuningSnapshotExportInput = TuningSnapshotExpor
 export type ReqCaseShadowRecorderTuningSnapshotExportResult = TuningSnapshotExportResult;
 
 export interface ReqCaseShadowRecorderExportInput {
+  /** Explicit session identity prevents report exports from falling back to an active recording. */
+  sessionId?: string;
+  /** Optional absolute wall-clock selection; both bounds are milliseconds. */
+  range?: {
+    startMs: number;
+    endMs: number;
+  };
   targetDir: string;
   title?: string;
   tuningSummary?: ReportTuningSummary;

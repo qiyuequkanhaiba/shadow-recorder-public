@@ -47,7 +47,7 @@ export function useContinuousPlayback(input: {
 
   const globalPlaybackMsRef = useRef(0);
   const lastTimeUpdateEmitAtRef = useRef(0);
-  const timeUpdateRafRef = useRef<number | null>(null);
+  const playbackPositionRafRef = useRef<number | null>(null);
   const pendingSeekSecondsRef = useRef<number | null>(null);
 
   const [globalPlaybackMs, setGlobalPlaybackMs] = useState(0);
@@ -60,6 +60,20 @@ export function useContinuousPlayback(input: {
       ? continuousSegments[currentSegmentIndex]
       : null;
   const loopRange = isLoopingSelection ? normalizeSelection(timelineSelection) : null;
+
+  function emitPlaybackTime(nextPlaybackMs: number): void {
+    globalPlaybackMsRef.current = nextPlaybackMs;
+    setGlobalPlaybackMs(nextPlaybackMs);
+  }
+
+  function schedulePlaybackTimeUpdate(nextPlaybackMs: number): void {
+    globalPlaybackMsRef.current = nextPlaybackMs;
+    if (playbackPositionRafRef.current != null) return;
+    playbackPositionRafRef.current = window.requestAnimationFrame(() => {
+      playbackPositionRafRef.current = null;
+      setGlobalPlaybackMs(globalPlaybackMsRef.current);
+    });
+  }
 
   function seekToPlaybackTime(nextPlaybackMs: number): void {
     if (continuousSegments.length === 0) return;
@@ -80,14 +94,13 @@ export function useContinuousPlayback(input: {
       pendingSeekSecondsRef.current = offsetSeconds;
       setCurrentSegmentIndex(nextSegmentIndex);
     }
-    globalPlaybackMsRef.current = clampedPlaybackMs;
-    setGlobalPlaybackMs(clampedPlaybackMs);
+    emitPlaybackTime(clampedPlaybackMs);
     clearError();
   }
 
   function resetPlayback(): void {
     setCurrentSegmentIndex(0);
-    setGlobalPlaybackMs(0);
+    emitPlaybackTime(0);
     setIsPlaybackRunning(false);
     clearError();
   }
@@ -106,9 +119,9 @@ export function useContinuousPlayback(input: {
 
   useEffect(() => {
     return () => {
-      if (timeUpdateRafRef.current != null) {
-        window.cancelAnimationFrame(timeUpdateRafRef.current);
-        timeUpdateRafRef.current = null;
+      if (playbackPositionRafRef.current != null) {
+        window.cancelAnimationFrame(playbackPositionRafRef.current);
+        playbackPositionRafRef.current = null;
       }
     };
   }, []);
@@ -136,15 +149,21 @@ export function useContinuousPlayback(input: {
       : -1;
     if (matchedIndex < 0) return;
 
-    const matchedSegment = continuousSegments[matchedIndex];
+    const continuousSegment = continuousSegments[matchedIndex];
+    if (!continuousSegment) return;
     const offsetWithinSegmentMs = clampNumber(
-      playbackFocus.occurredAtMs - matchedSegment.startedAtMs,
+      playbackFocus.occurredAtMs - continuousSegment.startedAtMs,
       0,
-      Math.max(matchedSegment.durationMs, 0),
+      Math.max(continuousSegment.durationMs, 0),
     );
-    seekToPlaybackTime(matchedSegment.accumulatedStartMs + offsetWithinSegmentMs);
+    seekToPlaybackTime(continuousSegment.accumulatedStartMs + offsetWithinSegmentMs);
     setIsPlaybackRunning(false);
-  }, [continuousSegments, playableMatchedSegments, playbackFocus?.eventId, playbackFocus?.occurredAtMs]);
+  }, [
+    continuousSegments,
+    playableMatchedSegments,
+    playbackFocus?.eventId,
+    playbackFocus?.occurredAtMs,
+  ]);
 
   useEffect(() => {
     if (!pageVisible) setIsPlaybackRunning(false);
@@ -209,20 +228,13 @@ export function useContinuousPlayback(input: {
         seekToPlaybackTime(loopRange.inMs);
         return;
       }
-      globalPlaybackMsRef.current = nextPlaybackMs;
       const now = performance.now();
       if (now - lastTimeUpdateEmitAtRef.current < 250) {
-        if (timeUpdateRafRef.current == null) {
-          timeUpdateRafRef.current = window.requestAnimationFrame(() => {
-            timeUpdateRafRef.current = null;
-            lastTimeUpdateEmitAtRef.current = performance.now();
-            setGlobalPlaybackMs(globalPlaybackMsRef.current);
-          });
-        }
+        schedulePlaybackTimeUpdate(nextPlaybackMs);
         return;
       }
       lastTimeUpdateEmitAtRef.current = now;
-      setGlobalPlaybackMs(nextPlaybackMs);
+      emitPlaybackTime(nextPlaybackMs);
     },
     onEnded: () => {
       const nextIndex = currentSegmentIndex + 1;

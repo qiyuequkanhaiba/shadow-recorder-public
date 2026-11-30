@@ -28,6 +28,10 @@ pub const DEFAULT_OPERATION_BUILDER_ENABLED: bool = false;
 pub const DEFAULT_OPERATION_REVIEW_V2_ENABLED: bool = false;
 /// Plaintext semantic input capture requires an explicit opt-in. Password controls are never stored.
 pub const DEFAULT_SEMANTIC_PLAINTEXT_INPUT_ENABLED: bool = false;
+/// Optional audio capture stays disabled by default and requires explicit user consent.
+pub const DEFAULT_AUDIO_CAPTURE_ENABLED: bool = false;
+pub const DEFAULT_SYSTEM_AUDIO_ENABLED: bool = false;
+pub const DEFAULT_MICROPHONE_CAPTURE_ENABLED: bool = false;
 pub const DEFAULT_UIA_OBSERVER_DEDUP_MS: u64 = 50;
 pub const DEFAULT_UIA_OBSERVER_EVENT_BUDGET_PER_SECOND: u32 = 240;
 pub const DEFAULT_UIA_OBSERVER_LOW_PRIORITY_EVENT_BUDGET_PER_SECOND: u32 = 80;
@@ -115,6 +119,14 @@ pub struct RecorderConfig {
     pub excluded_window_title_keywords: Vec<String>,
     pub excluded_process_names: Vec<String>,
     pub mask_regions: Vec<MaskRegion>,
+    #[allow(dead_code)]
+    pub audio_capture_enabled: bool,
+    #[allow(dead_code)]
+    pub system_audio_enabled: bool,
+    #[allow(dead_code)]
+    pub microphone_capture_enabled: bool,
+    #[allow(dead_code)]
+    pub microphone_device_name: Option<String>,
 }
 
 impl Default for RecorderConfig {
@@ -154,6 +166,10 @@ impl Default for RecorderConfig {
             excluded_window_title_keywords: Vec::new(),
             excluded_process_names: Vec::new(),
             mask_regions: Vec::new(),
+            audio_capture_enabled: DEFAULT_AUDIO_CAPTURE_ENABLED,
+            system_audio_enabled: DEFAULT_SYSTEM_AUDIO_ENABLED,
+            microphone_capture_enabled: DEFAULT_MICROPHONE_CAPTURE_ENABLED,
+            microphone_device_name: None,
         }
     }
 }
@@ -191,6 +207,15 @@ impl RecorderConfig {
         self.excluded_process_names = normalize_keywords(self.excluded_process_names);
         self.mask_regions
             .retain(|region| region.width > 0 && region.height > 0);
+        if !self.audio_capture_enabled {
+            self.system_audio_enabled = false;
+            self.microphone_capture_enabled = false;
+        }
+        self.microphone_device_name = self
+            .microphone_device_name
+            .take()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty());
         self
     }
 }

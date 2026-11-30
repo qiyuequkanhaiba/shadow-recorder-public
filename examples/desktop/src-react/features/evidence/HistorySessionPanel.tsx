@@ -1,9 +1,25 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { TestSessionState, TestSessionVideoSegment } from '../../../types/contracts';
+import {
+  AlertTriangle,
+  Calendar,
+  Check,
+  Clock,
+  Copy,
+  Film,
+  Hourglass,
+  Layers,
+  Pencil,
+  Play,
+} from 'lucide-react';
+import type {
+  TestSessionPlaybackFocus,
+  TestSessionState,
+  TestSessionVideoSegment,
+  TestSessionVideoStream,
+} from '../../../types/contracts';
 import { STUDIO_SEGMENT_LIMIT } from '../../lib/studio-segment-window';
 import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
-import { IconButton } from '../../ui/IconButton';
 import { useVideoElementController } from '../player/useVideoElementController';
 import { HistoryExportMenu } from './HistoryExportMenu';
 import { HistoryTransportDock } from './HistoryTransportDock';
@@ -12,6 +28,9 @@ import styles from './HistorySessionPanel.module.css';
 export type HistorySessionPanelProps = {
   session: TestSessionState | null;
   semanticEnabled?: boolean;
+  semanticReviewOpen?: boolean;
+  playbackFocus?: TestSessionPlaybackFocus | null;
+  onCurrentWallClockChange?: (wallClockMs: number | null) => void;
   onOpenSemanticReview?: () => void;
   onError: (message: string) => void;
   onNotice?: (message: string, tone?: 'info' | 'success' | 'warning' | 'error') => void;
@@ -34,7 +53,9 @@ function formatClock(ms: number): string {
 }
 
 export function HistorySessionPanel(props: HistorySessionPanelProps) {
-  const [segments, setSegments] = useState<TestSessionVideoSegment[]>([]);
+  const [allSegments, setAllSegments] = useState<TestSessionVideoSegment[]>([]);
+  const [videoStreams, setVideoStreams] = useState<TestSessionVideoStream[]>([]);
+  const [selectedStreamId, setSelectedStreamId] = useState<string | null>(null);
   const [segmentIndex, setSegmentIndex] = useState(0);
   const [segmentRangeStartIndex, setSegmentRangeStartIndex] = useState<number | null>(null);
   const [segmentRangeEndIndex, setSegmentRangeEndIndex] = useState<number | null>(null);
@@ -45,12 +66,37 @@ export function HistorySessionPanel(props: HistorySessionPanelProps) {
   const [busy, setBusy] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
   const [copiedId, setCopiedId] = useState(false);
-  const [operationCount, setOperationCount] = useState<number>(0);
 
   const sessionId = props.session?.sessionId ?? null;
   const isLive = props.session?.status === 'active' || props.session?.status === 'paused';
   const loadedSegmentIdRef = useRef<string | null>(null);
   const pendingAutoPlayRef = useRef(false);
+  const pendingSeekMsRef = useRef<number | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+
+  const streamOptions = useMemo(() => {
+    const streamIds = [...new Set(allSegments.map((segment) => segment.streamId))];
+    return streamIds.map((streamId) => {
+      const meta = videoStreams.find((stream) => stream.streamId === streamId);
+      const firstSeg = allSegments.find((segment) => segment.streamId === streamId);
+      return {
+        streamId,
+        label: meta?.displayLabel ?? meta?.label ?? firstSeg?.displayId ?? streamId,
+      };
+    });
+  }, [allSegments, videoStreams]);
+
+  const activeStreamId = useMemo(() => {
+    if (selectedStreamId && streamOptions.some((item) => item.streamId === selectedStreamId)) {
+      return selectedStreamId;
+    }
+    return streamOptions[0]?.streamId ?? null;
+  }, [selectedStreamId, streamOptions]);
+
+  const segments = useMemo(() => {
+    if (!activeStreamId) return allSegments;
+    return allSegments.filter((segment) => segment.streamId === activeStreamId);
+  }, [activeStreamId, allSegments]);
 
   const controller = useVideoElementController({
     onEnded: () => {
@@ -64,11 +110,13 @@ export function HistorySessionPanel(props: HistorySessionPanelProps) {
       }
     },
   });
-  const { videoRef, play, reset } = controller;
+  const { videoRef, play, reset, seekMs } = controller;
 
   useEffect(() => {
     loadedSegmentIdRef.current = null;
     pendingAutoPlayRef.current = false;
+    pendingSeekMsRef.current = null;
+    setSelectedStreamId(null);
     setSegmentRangeStartIndex(null);
     setSegmentRangeEndIndex(null);
     reset();
@@ -89,7 +137,8 @@ export function HistorySessionPanel(props: HistorySessionPanelProps) {
   useEffect(() => {
     const api = window.reqcaseShadowRecorder;
     if (!sessionId || !api.getTestSessionVideoSegments) {
-      setSegments([]);
+      setAllSegments([]);
+      setVideoStreams([]);
       setSegmentIndex(0);
       setSegmentRangeStartIndex(null);
       setSegmentRangeEndIndex(null);
@@ -98,20 +147,27 @@ export function HistorySessionPanel(props: HistorySessionPanelProps) {
 
     let cancelled = false;
     setLoading(true);
-    void api.getTestSessionVideoSegments({ sessionId, limit: STUDIO_SEGMENT_LIMIT }).then((result) => {
+    const streamsPromise = api.getTestSessionVideoStreams
+      ? api.getTestSessionVideoStreams({ sessionId }).catch(() => [])
+      : Promise.resolve([]);
+    void Promise.all([
+      api.getTestSessionVideoSegments({ sessionId, limit: STUDIO_SEGMENT_LIMIT }),
+      streamsPromise,
+    ]).then(([result, streamsResult]) => {
       if (cancelled) return;
       const playable = (Array.isArray(result) ? result : [])
         .filter((segment) => segment.isPlayable && Boolean(segment.playbackUrl))
         .slice()
         .sort((a, b) => a.startedAtMs - b.startedAtMs);
-      setSegments(playable);
+      setAllSegments(playable);
+      setVideoStreams(Array.isArray(streamsResult) ? streamsResult : []);
       setSegmentIndex(0);
       setSegmentRangeStartIndex(null);
       setSegmentRangeEndIndex(null);
     }).catch((error) => {
       if (!cancelled) {
         props.onError(error instanceof Error ? error.message : String(error));
-        setSegments([]);
+        setAllSegments([]);
       }
     }).finally(() => {
       if (!cancelled) setLoading(false);
@@ -123,29 +179,52 @@ export function HistorySessionPanel(props: HistorySessionPanelProps) {
   }, [props.onError, sessionId]);
 
   useEffect(() => {
-    const api = window.reqcaseShadowRecorder;
-    if (!sessionId || !api.getTestSessionOperations) {
-      setOperationCount(0);
-      return undefined;
+    const focus = props.playbackFocus;
+    if (!focus || !sessionId || focus.sessionId !== sessionId || typeof focus.occurredAtMs !== 'number') {
+      return;
     }
-    let cancelled = false;
-    void api.getTestSessionOperations({ sessionId, limit: 1 }).then((result) => {
-      if (cancelled) return;
-      const total = typeof result?.totalCount === 'number' ? result.totalCount : result?.items?.length ?? 0;
-      setOperationCount(total);
-    }).catch(() => {
-      if (!cancelled) setOperationCount(0);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [sessionId]);
+    if (allSegments.length === 0) return;
+
+    const candidates = focus.displayId
+      ? allSegments.filter((seg) => seg.displayId === focus.displayId)
+      : [];
+    const pool = candidates.length > 0 ? candidates : allSegments;
+    const occurredAtMs = focus.occurredAtMs;
+    const exact = pool.find((seg) => occurredAtMs >= seg.startedAtMs && occurredAtMs <= seg.endedAtMs);
+    const chosen = exact ?? pool.reduce((best, item) => (
+      Math.abs(item.startedAtMs - occurredAtMs) < Math.abs(best.startedAtMs - occurredAtMs) ? item : best
+    ), pool[0]!);
+    if (!chosen) return;
+
+    const targetStreamSegments = allSegments.filter((seg) => seg.streamId === chosen.streamId);
+    const nextIdx = Math.max(0, targetStreamSegments.findIndex((seg) => seg.segmentId === chosen.segmentId));
+    const offsetMs = Math.max(0, Math.min(occurredAtMs - chosen.startedAtMs, Math.max(chosen.durationMs ?? 0, 0)));
+
+    setSelectedStreamId(chosen.streamId);
+    setSegmentRangeStartIndex(null);
+    setSegmentRangeEndIndex(null);
+    if (nextIdx === segmentIndex && chosen.segmentId === loadedSegmentIdRef.current) {
+      seekMs(offsetMs);
+    } else {
+      pendingSeekMsRef.current = offsetMs;
+      setSegmentIndex(nextIdx);
+    }
+  }, [allSegments, props.playbackFocus, seekMs, segmentIndex, sessionId]);
 
   const activeSegment = segments[segmentIndex] ?? null;
   const totalDurationMs = useMemo(
     () => segments.reduce((sum, segment) => sum + (segment.durationMs || 0), 0),
     [segments],
   );
+
+  useEffect(() => {
+    if (!props.onCurrentWallClockChange) return;
+    if (!activeSegment) {
+      props.onCurrentWallClockChange(null);
+      return;
+    }
+    props.onCurrentWallClockChange(activeSegment.startedAtMs + controller.currentTimeMs);
+  }, [activeSegment, controller.currentTimeMs, props.onCurrentWallClockChange]);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -240,11 +319,45 @@ export function HistorySessionPanel(props: HistorySessionPanelProps) {
     }
   }
 
+  async function exportSessionReport(kind: 'html' | 'pdf', range?: { startMs: number; endMs: number }): Promise<void> {
+    const api = window.reqcaseShadowRecorder;
+    const method = kind === 'pdf' ? api.exportPdf : api.exportReport;
+    if (!props.session || typeof method !== 'function') {
+      props.onError('当前环境不能导出报告');
+      return;
+    }
+    const baseName = props.session.name?.trim() || props.session.sessionId;
+    setBusy(true);
+    setIsExporting(true);
+    try {
+      const result = await method({
+        sessionId: props.session.sessionId,
+        targetDir: '',
+        title: range ? `${baseName}-clip` : baseName,
+        range,
+      });
+      const outPath = kind === 'pdf'
+        ? (result as { pdfPath?: string }).pdfPath ?? result.htmlPath
+        : result.htmlPath;
+      props.onNotice?.(`已导出${kind === 'pdf' ? ' PDF ' : ' HTML '}报告：${outPath}`, 'success');
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (/cancel/i.test(msg)) {
+        props.onNotice?.('已取消导出', 'info');
+      } else {
+        props.onError(msg);
+      }
+    } finally {
+      setBusy(false);
+      setIsExporting(false);
+    }
+  }
+
   if (!props.session) {
     return (
       <section className={styles.panel} data-ui-scope="review" aria-label="历史记录">
         <div className={styles.emptyCard}>
-          <div style={{ fontSize: 40 }} aria-hidden="true">🎬</div>
+          <Film size={36} className={styles.emptyHeroIcon} aria-hidden="true" />
           <h3>未选择会话</h3>
           <p>请在左侧列表中点击选择一条会话以回放录像、检视切片或导出证据。</p>
         </div>
@@ -260,39 +373,112 @@ export function HistorySessionPanel(props: HistorySessionPanelProps) {
   const hasMultiple = rangeMinIdx !== rangeMaxIdx && segments.length > 0;
   const startSeg = segments[rangeMinIdx] || activeSegment;
   const endSeg = segments[rangeMaxIdx] || activeSegment;
+  const selectedRange = hasMultiple && startSeg && endSeg
+    ? { startMs: startSeg.startedAtMs, endMs: endSeg.endedAtMs }
+    : undefined;
 
   return (
-    <section className={styles.panel} data-ui-scope="review" aria-label="历史记录">
+    <section
+      className={styles.panel}
+      data-ui-scope="review"
+      aria-label="历史记录"
+      tabIndex={-1}
+      onKeyDown={(e) => {
+        const target = e.target as HTMLElement | null;
+        if (target && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable)) {
+          return;
+        }
+        if (!activeSegment) return;
+        if (e.key === ' ') {
+          e.preventDefault();
+          controller.togglePlay();
+        } else if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          controller.seekDeltaSeconds(-5);
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          controller.seekDeltaSeconds(5);
+        } else if (e.key === ',') {
+          e.preventDefault();
+          controller.seekMs(Math.max(0, controller.currentTimeMs - 70));
+        } else if (e.key === '.') {
+          e.preventDefault();
+          controller.seekMs(controller.currentTimeMs + 70);
+        } else if (e.key === 'f' || e.key === 'F') {
+          e.preventDefault();
+          controller.toggleFullscreen(stageRef.current);
+        }
+      }}
+    >
       <header className={styles.header}>
         <div className={styles.metaLead}>
           <div className={styles.titleLine}>
             <h3 className={styles.heading}>{props.session.name?.trim() || '未命名会话'}</h3>
-            <Badge tone={isLive ? 'danger' : 'neutral'}>{isLive ? '🔴 录制中' : '⚪ 已归档'}</Badge>
+            <Badge tone={isLive ? 'danger' : 'neutral'}>{isLive ? '录制中' : '已归档'}</Badge>
           </div>
           <div className={styles.metaChips}>
-            <span className={styles.metaChip} title="会话开始时间">📅 {formatWhen(props.session.startedAtMs)}</span>
+            <span className={styles.metaChip} title="会话开始时间">
+              <Calendar size={12} aria-hidden="true" />
+              <span>{formatWhen(props.session.startedAtMs)}</span>
+            </span>
             {totalDurationMs > 0 ? (
-              <span className={styles.metaChip} title="总录制时长">⏱️ {formatClock(totalDurationMs)}</span>
+              <span className={styles.metaChip} title="总录制时长">
+                <Clock size={12} aria-hidden="true" />
+                <span>{formatClock(totalDurationMs)}</span>
+              </span>
             ) : null}
-            <span className={styles.metaChip} title="视频切片总数">📑 {segments.length} 个切片</span>
+            <span className={styles.metaChip} title="视频切片总数">
+              <Layers size={12} aria-hidden="true" />
+              <span>{segments.length} 个切片</span>
+            </span>
             <button
               type="button"
               className={styles.copyBtn}
               onClick={handleCopySessionId}
               title={`复制会话 ID: ${sessionId}`}
             >
-              {copiedId ? '✓ 已复制 ID' : '📋 复制 ID'}
+              {copiedId ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+              <span>{copiedId ? '已复制 ID' : '复制 ID'}</span>
             </button>
           </div>
         </div>
 
         <div className={styles.actions}>
-          <Button variant="secondary" size="sm" disabled={busy || isLive} onClick={() => setEditing((curr) => !curr)}>
-            {editing ? '取消编辑' : '✏️ 编辑'}
+          {streamOptions.length > 1 ? (
+            <select
+              className={styles.streamSelect}
+              value={activeStreamId ?? ''}
+              aria-label="切换显示流"
+              onChange={(e) => {
+                setSelectedStreamId(e.target.value);
+                setSegmentIndex(0);
+                setSegmentRangeStartIndex(null);
+                setSegmentRangeEndIndex(null);
+              }}
+            >
+              {streamOptions.map((item) => (
+                <option key={item.streamId} value={item.streamId}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          ) : null}
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={busy || isLive}
+            icon={editing ? undefined : <Pencil size={13} />}
+            onClick={() => setEditing((curr) => !curr)}
+          >
+            {editing ? '取消编辑' : '编辑'}
           </Button>
-          {(operationCount > 0 || (props.semanticEnabled && isLive)) && props.onOpenSemanticReview ? (
-            <Button variant="secondary" size="sm" onClick={props.onOpenSemanticReview}>
-              语义步骤
+          {props.onOpenSemanticReview ? (
+            <Button
+              variant={props.semanticReviewOpen ? 'primary' : 'secondary'}
+              size="sm"
+              onClick={props.onOpenSemanticReview}
+            >
+              {props.semanticReviewOpen ? '收起语义审查' : '语义步骤'}
             </Button>
           ) : null}
           <HistoryExportMenu
@@ -308,6 +494,8 @@ export function HistorySessionPanel(props: HistorySessionPanelProps) {
                 clipMode: 'precise',
               });
             }}
+            onExportReport={() => { void exportSessionReport('html', selectedRange); }}
+            onExportPdf={() => { void exportSessionReport('pdf', selectedRange); }}
           />
         </div>
       </header>
@@ -335,48 +523,54 @@ export function HistorySessionPanel(props: HistorySessionPanelProps) {
               onChange={(e) => setNotes(e.target.value)}
             />
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div className={styles.formActions}>
             <Button variant="primary" size="sm" disabled={busy} onClick={() => { void saveMeta(); }}>保存修改</Button>
             <Button variant="ghost" size="sm" disabled={busy} onClick={() => setEditing(false)}>取消</Button>
           </div>
         </div>
       ) : null}
 
-      {/* 3. Primary Video Playback Stage */}
-      <div className={styles.stage}>
+      {/* Primary Video Playback Stage */}
+      <div className={styles.stage} ref={stageRef}>
         {loading ? (
           <div className={styles.stageMessage}>
-            <span className={styles.stageMessageIcon} aria-hidden="true">⌛</span>
+            <Hourglass size={28} className={styles.stageMessageIcon} aria-hidden="true" />
             <p>正在读取录像切片…</p>
           </div>
         ) : null}
 
         {controller.hasError ? (
           <div className={styles.stageMessage}>
-            <span className={styles.stageMessageIcon} aria-hidden="true">⚠️</span>
+            <AlertTriangle size={28} className={styles.stageMessageIcon} aria-hidden="true" />
             <p>{controller.errorMessage || '当前录像加载失败'}</p>
           </div>
         ) : null}
 
         {!loading && !activeSegment && !controller.hasError ? (
           <div className={styles.stageMessage}>
-            <span className={styles.stageMessageIcon} aria-hidden="true">🎬</span>
+            <Film size={28} className={styles.stageMessageIcon} aria-hidden="true" />
             <p>{isLive ? '正在写入当前切片，已封口的片段将在此就绪。' : '当前会话没有可播放的视频切片。'}</p>
           </div>
         ) : null}
 
         {activeSegment?.playbackUrl ? (
           <div
-            className={styles.videoContainer}
+            className={`${styles.videoContainer} ${controller.hasError ? styles.hiddenContainer : ''}`}
             onClick={controller.togglePlay}
-            style={{ display: controller.hasError ? 'none' : undefined }}
           >
             <video
               ref={controller.videoRef}
               className={styles.videoElement}
               controls={false}
               onError={controller.handleError}
-              onLoadedMetadata={controller.handleLoadedMetadata}
+              onLoadedMetadata={(e) => {
+                controller.handleLoadedMetadata(e);
+                if (pendingSeekMsRef.current !== null) {
+                  const target = pendingSeekMsRef.current;
+                  pendingSeekMsRef.current = null;
+                  seekMs(target);
+                }
+              }}
               onTimeUpdate={controller.handleTimeUpdate}
               onPlay={controller.handlePlay}
               onPause={controller.handlePause}
@@ -384,14 +578,14 @@ export function HistorySessionPanel(props: HistorySessionPanelProps) {
             />
             {!controller.isPlaying ? (
               <div className={styles.centerOverlay} aria-hidden="true">
-                ▶
+                <Play size={22} aria-hidden="true" />
               </div>
             ) : null}
           </div>
         ) : null}
       </div>
 
-      {/* 4. Integrated Video Transport Controls */}
+      {/* Integrated Video Transport Controls */}
       <HistoryTransportDock
         controller={controller}
         hasActiveSegment={Boolean(activeSegment)}
@@ -416,7 +610,7 @@ export function HistorySessionPanel(props: HistorySessionPanelProps) {
         }}
       />
 
-      {/* 5. Segment Selection Strip */}
+      {/* Segment Selection Strip */}
       {segments.length > 1 ? (
         <div className={styles.segmentStrip} aria-label="切片导航">
           {segments.map((seg, idx) => {

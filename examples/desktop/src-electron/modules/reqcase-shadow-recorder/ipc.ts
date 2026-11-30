@@ -1,14 +1,11 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Notification as ElectronNotification } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Notification as ElectronNotification } from 'electron';
 import { listAllowedDataUrls, listAllowedFileUrls } from '../../trusted-entries';
-import { fileUrlForPath, isTrustedIpcSender } from '../../trusted-sender';
-import { installEntryNavigationGuard } from '../../window-guards';
-import { syncScreenshotHotkeys, suspendScreenshotHotkeys } from '../../screenshot-hotkeys';
+import { isTrustedIpcSender } from '../../trusted-sender';
 import {
   beginAreaScreenshot,
   bindScreenshotRecordingState,
   cancelAreaScreenshot,
   cancelScreenshotDelay,
-  captureInstantScreenshot,
   beginPinnedDrag,
   closeAllPinnedScreenshots,
   closePinnedScreenshot,
@@ -22,8 +19,9 @@ import {
   copyFrozenScreenshot,
   copyPinnedScreenshot,
   listScreenshotHistory,
+  listVisibleWindowsForExclusion,
+  pickPrivacyMaskRegion,
   pinFrozenScreenshot,
-  pinQuickScreenshot,
   resetPinnedScreenshot,
   scalePinnedScreenshot,
   setPinnedClickThrough,
@@ -34,9 +32,10 @@ import {
 } from '../../screenshot-session';
 import type { IpcMainEvent, IpcMainInvokeEvent, WebContents } from 'electron';
 import path from 'node:path';
-import { writeFile } from 'node:fs/promises';
 
 import { REQCASE_SHADOW_RECORDER_CHANNELS } from './ipc-channels';
+import { renderHtmlReportToPdf } from './ipc-pdf-export';
+import { createIpcShortcutCoordinator } from './ipc-shortcuts';
 import {
   assertRendererExportDirAllowed,
   collectSavedExportDirs,
@@ -198,8 +197,22 @@ function parseReportInput(input: unknown): ReqCaseShadowRecorderExportInput {
   const targetDir = ensureString(record.targetDir, 'targetDir');
   const manifestMode =
     ensureOptionalEnum(record.manifestMode, ['full', 'lite'], 'manifestMode') ?? undefined;
+  const sessionId = optionalString(record, 'sessionId')?.trim() || undefined;
+  const rawRange = record.range;
+  let range: ReqCaseShadowRecorderExportInput['range'];
+  if (rawRange !== undefined) {
+    const rangeRecord = requireRecord(rawRange, 'exportReport.range');
+    const startMs = optionalNumber(rangeRecord, 'startMs');
+    const endMs = optionalNumber(rangeRecord, 'endMs');
+    if (startMs === undefined || endMs === undefined || startMs < 0 || endMs < startMs) {
+      throw new Error('Invalid exportReport.range: expected non-negative startMs <= endMs');
+    }
+    range = { startMs, endMs };
+  }
   return {
     ...(record as unknown as ReqCaseShadowRecorderExportInput),
+    sessionId,
+    range,
     targetDir,
     manifestMode,
   };
@@ -446,6 +459,9 @@ const DEFAULT_BASELINE_CONFIG: ReqCaseShadowRecorderConfig = {
   privacyEnabled: true,
   semanticPlaintextInputEnabled: false,
   hideScreenshotUiFromCapture: true,
+  audioCaptureEnabled: false,
+  systemAudioEnabled: false,
+  microphoneCaptureEnabled: false,
 };
 
 function createPresetConfig(
@@ -509,6 +525,7 @@ type RegisterReqCaseIpcOptions = {
   showWindow: () => void;
   setFloatingToolbarCollapsed: (collapsed: boolean) => { collapsed: boolean };
   getFloatingToolbarState: () => { collapsed: boolean; theme: 'dark' | 'light' };
+  isFloatingToolbarVisible: () => boolean;
   setUiTheme: (theme: 'dark' | 'light') => { theme: 'dark' | 'light' };
   fitFloatingToolbarSize: (
     event: IpcMainInvokeEvent,
@@ -564,20 +581,6 @@ export function registerReqCaseShadowRecorderIpc(
     });
   };
 
-  let registeredStartShortcut: string | null = null;
-  let registeredStopShortcut: string | null = null;
-
-  const unregisterShortcut = (accelerator: string | null): void => {
-    if (!accelerator) {
-      return;
-    }
-    try {
-      globalShortcut.unregister(accelerator);
-    } catch (error: unknown) {
-      console.warn('Failed to unregister shortcut', accelerator, error);
-    }
-  };
-
   let runtimeSettings = sanitizeRecorderSettings(loadedSettings);
   runtimeSettings = {
     ...runtimeSettings,
@@ -586,67 +589,31 @@ export function registerReqCaseShadowRecorderIpc(
       ...(runtimeSettings.config ?? {}),
     },
   };
-  const updateShortcuts = (config: ReqCaseShadowRecorderConfig): void => {
-    const nextStartShortcut = config.shortcutStartRecording?.trim() || null;
-    const nextStopShortcut = config.shortcutStopRecording?.trim() || null;
 
-    if (registeredStartShortcut && registeredStartShortcut !== nextStartShortcut) {
-      unregisterShortcut(registeredStartShortcut);
-      registeredStartShortcut = null;
-    }
-    if (registeredStopShortcut && registeredStopShortcut !== nextStopShortcut) {
-      unregisterShortcut(registeredStopShortcut);
-      registeredStopShortcut = null;
-    }
-
-    if (nextStartShortcut && registeredStartShortcut !== nextStartShortcut) {
-      try {
-        globalShortcut.register(nextStartShortcut, () => {
-          if (!service.isRecording()) {
-            service.start();
-            options.setFloatingToolbarCollapsed(true);
-          }
+  const notifySessionsChanged = (reason: string): void => {
+    for (const webContents of options.getRendererTargets()) {
+      if (!webContents.isDestroyed()) {
+        webContents.send(REQCASE_SHADOW_RECORDER_CHANNELS.sessionsChanged, {
+          reason,
+          atMs: Date.now(),
         });
-        registeredStartShortcut = nextStartShortcut;
-      } catch (error: unknown) {
-        console.error('Failed to register start shortcut', error);
       }
-    }
-
-    if (nextStopShortcut && registeredStopShortcut !== nextStopShortcut) {
-      try {
-        globalShortcut.register(nextStopShortcut, () => {
-          if (service.isRecording()) {
-            service.stop();
-            options.setFloatingToolbarCollapsed(false);
-          }
-        });
-        registeredStopShortcut = nextStopShortcut;
-      } catch (error: unknown) {
-        console.error('Failed to register stop shortcut', error);
-      }
-    }
-
-    const rejected = syncScreenshotHotkeys(config, {
-      area: () => {
-        void beginAreaScreenshot(() => runtimeSettings.config).catch((error: unknown) => {
-          console.error('area screenshot failed', error);
-        });
-      },
-      monitor: () => {
-        void captureInstantScreenshot('monitor', () => runtimeSettings.config);
-      },
-      window: () => {
-        void captureInstantScreenshot('window', () => runtimeSettings.config);
-      },
-      pin: () => {
-        pinQuickScreenshot();
-      },
-    });
-    if (rejected.length > 0) {
-      console.warn('Skipped conflicting screenshot shortcuts', rejected);
     }
   };
+
+  const shortcutCoordinator = createIpcShortcutCoordinator({
+    service,
+    getRuntimeConfig: () => runtimeSettings.config,
+    getRendererTargets: options.getRendererTargets,
+    isFloatingToolbarVisible: options.isFloatingToolbarVisible,
+    setFloatingToolbarCollapsed: options.setFloatingToolbarCollapsed,
+    pushMetricsToSubscribers: (force?: boolean) => {
+      pushMetricsToSubscribers(force);
+    },
+    notifySessionsChanged,
+  });
+  const updateShortcuts = (config: ReqCaseShadowRecorderConfig): string[] =>
+    shortcutCoordinator.updateShortcuts(config);
 
   if (runtimeSettings.config) {
     updateShortcuts(runtimeSettings.config);
@@ -749,6 +716,10 @@ export function registerReqCaseShadowRecorderIpc(
     closeAllPinnedScreenshots();
   });
   handleTrusted('reqcase:screenshot:list-history', async () => listScreenshotHistory());
+  handleTrusted('reqcase:screenshot:list-visible-windows', async () => listVisibleWindowsForExclusion());
+  handleTrusted('reqcase:screenshot:pick-mask-region', async () =>
+    pickPrivacyMaskRegion(() => runtimeSettings.config),
+  );
   handleTrusted('reqcase:screenshot:pin-history', async (_event, id: unknown) => {
     if (typeof id !== 'string') {
       return { ok: false, message: '找不到这张截图' };
@@ -759,12 +730,10 @@ export function registerReqCaseShadowRecorderIpc(
     revealScreenshotHistory();
   });
   handleTrusted('reqcase:screenshot:suspend-hotkeys', async () => {
-    suspendScreenshotHotkeys();
+    shortcutCoordinator.suspend();
   });
   handleTrusted('reqcase:screenshot:resume-hotkeys', async () => {
-    if (runtimeSettings.config) {
-      updateShortcuts(runtimeSettings.config);
-    }
+    shortcutCoordinator.resume();
   });
   handleTrusted('reqcase:screenshot:begin-area', async () => {
     await beginAreaScreenshot(() => runtimeSettings.config);
@@ -1019,6 +988,11 @@ export function registerReqCaseShadowRecorderIpc(
     input: ReqCaseShadowRecorderExportInput,
   ): Promise<Awaited<ReturnType<ReqCaseShadowRecorderService['exportReport']>>> => {
     const safeInput = service.buildSafeReportInput(input);
+    // Legacy in-memory reports are only valid without an explicitly selected session.
+    // Session exports stay in the service so the manifest, operations and media share one source.
+    if (safeInput.sessionId) {
+      return service.exportReport(safeInput);
+    }
     const steps = service.getBuffer();
     try {
       return await exportReportInUtilityProcess(safeInput, steps);
@@ -1041,6 +1015,7 @@ export function registerReqCaseShadowRecorderIpc(
     service.start();
     options.setFloatingToolbarCollapsed(true);
     pushMetricsToSubscribers(true);
+    notifySessionsChanged('start');
     new ElectronNotification({
       title: 'ReqCaseIntelligence',
       body: '▶ 循环录像已开始',
@@ -1052,6 +1027,7 @@ export function registerReqCaseShadowRecorderIpc(
     service.stop();
     options.setFloatingToolbarCollapsed(false);
     pushMetricsToSubscribers(true);
+    notifySessionsChanged('stop');
     new ElectronNotification({
       title: 'ReqCaseIntelligence',
       body: '⏹ 循环录像已停止',
@@ -1067,12 +1043,14 @@ export function registerReqCaseShadowRecorderIpc(
   handleTrusted(REQCASE_SHADOW_RECORDER_CHANNELS.pause, async () => {
     service.pause();
     options.setFloatingToolbarCollapsed(true);
+    notifySessionsChanged('pause');
   });
 
 
   handleTrusted(REQCASE_SHADOW_RECORDER_CHANNELS.resume, async () => {
     service.resume();
     options.setFloatingToolbarCollapsed(true);
+    notifySessionsChanged('resume');
   });
 
 
@@ -1086,6 +1064,13 @@ export function registerReqCaseShadowRecorderIpc(
 
   handleTrusted(REQCASE_SHADOW_RECORDER_CHANNELS.listTestSessions, async () => {
     return service.listSessions();
+  });
+
+  handleTrusted(REQCASE_SHADOW_RECORDER_CHANNELS.getTestSessionCapabilities, async (_event, rawInput: unknown) => {
+    return withOperationIpcErrors('getTestSessionCapabilities', () => {
+      const input = parseOperationIpcInput(OperationRebuildInputSchema, rawInput, 'getTestSessionCapabilities');
+      return service.getSessionCapabilities(input.sessionId);
+    });
   });
 
   handleTrusted(REQCASE_SHADOW_RECORDER_CHANNELS.getTestSessionOperations, async (_event, rawInput: unknown) => {
@@ -1444,6 +1429,16 @@ export function registerReqCaseShadowRecorderIpc(
     return service.generateReplaySteps(input);
   });
 
+  handleTrusted(REQCASE_SHADOW_RECORDER_CHANNELS.searchEvidenceIndex, async (_event, rawInput: unknown) => {
+    const record = isRecord(rawInput) ? rawInput : {};
+    return service.searchEvidenceIndex({
+      sessionId: optionalString(record, 'sessionId'),
+      pathContains: optionalString(record, 'pathContains'),
+      sha256: optionalString(record, 'sha256'),
+      limit: optionalNumber(record, 'limit'),
+    });
+  });
+
   handleTrusted(
     REQCASE_SHADOW_RECORDER_CHANNELS.exportReport,
     async (_event, rawInput: unknown) => {
@@ -1479,23 +1474,10 @@ export function registerReqCaseShadowRecorderIpc(
         targetDir = result.filePaths[0];
       }
 
-      const report = await exportReportWithUtilityFallback({ ...input, targetDir });
-      const win = new BrowserWindow({ show: false, width: 1200, height: 800 });
-      const reportEntryUrl = fileUrlForPath(report.htmlPath);
-      installEntryNavigationGuard(win, () => reportEntryUrl);
-      try {
-        await win.loadFile(report.htmlPath);
-        const pdfBuffer = await win.webContents.printToPDF({
-          landscape: false,
-          printBackground: true,
-          margins: { marginType: 'default' },
-        });
-        const pdfPath = report.htmlPath.replace(/\.html$/, '.pdf');
-        await writeFile(pdfPath, pdfBuffer);
-        return { ...report, pdfPath };
-      } finally {
-        win.destroy();
-      }
+      const report = input.sessionId
+        ? await service.exportPrintableSessionReport({ ...input, targetDir })
+        : await exportReportWithUtilityFallback({ ...input, targetDir });
+      return renderHtmlReportToPdf(report);
     },
   );
 
@@ -1549,20 +1531,63 @@ export function registerReqCaseShadowRecorderIpc(
 
   ipcMain.handle('reqcase:shadow-recorder:mark-test-defect', async (_event, input) => {
     const record = isRecord(input) ? input : {};
-    return service.markTestDefect({
+    const marked = service.markTestDefect({
       sessionId: optionalString(record, 'sessionId'),
       note: optionalString(record, 'note') ?? optionalString(record, 'message'),
       expected: optionalString(record, 'expected'),
       actual: optionalString(record, 'actual'),
+      severity: optionalString(record, 'severity') as 'blocker' | 'critical' | 'major' | 'minor' | undefined,
       markedAtMs: optionalNumber(record, 'markedAtMs'),
       preWindowSeconds: optionalNumber(record, 'preWindowSeconds'),
       postWindowSeconds: optionalNumber(record, 'postWindowSeconds'),
     });
+    notifySessionsChanged('mark-defect');
+    return marked;
+  });
+
+  handleTrusted(REQCASE_SHADOW_RECORDER_CHANNELS.listTestDefectMarks, async (_event, rawInput: unknown) => {
+    const record = isRecord(rawInput) ? rawInput : {};
+    return service.listTestDefectMarks(optionalString(record, 'sessionId'));
+  });
+
+  handleTrusted(REQCASE_SHADOW_RECORDER_CHANNELS.updateTestDefectMark, async (_event, rawInput: unknown) => {
+    const record = isRecord(rawInput) ? rawInput : {};
+    const sessionId = optionalString(record, 'sessionId');
+    const defectId = optionalString(record, 'defectId');
+    if (!sessionId || !defectId) {
+      throw new Error('sessionId and defectId are required');
+    }
+    const updated = service.updateTestDefectMark({
+      sessionId,
+      defectId,
+      note: optionalString(record, 'note'),
+      expected: optionalString(record, 'expected'),
+      actual: optionalString(record, 'actual'),
+      severity: optionalString(record, 'severity') as 'blocker' | 'critical' | 'major' | 'minor' | undefined,
+      windowStartMs: optionalNumber(record, 'windowStartMs'),
+      windowEndMs: optionalNumber(record, 'windowEndMs'),
+    });
+    notifySessionsChanged('update-defect-mark');
+    return updated;
+  });
+
+  handleTrusted(REQCASE_SHADOW_RECORDER_CHANNELS.deleteTestDefectMark, async (_event, rawInput: unknown) => {
+    const record = isRecord(rawInput) ? rawInput : {};
+    const sessionId = optionalString(record, 'sessionId');
+    const defectId = optionalString(record, 'defectId');
+    if (!sessionId || !defectId) {
+      throw new Error('sessionId and defectId are required');
+    }
+    const deleted = service.deleteTestDefectMark({ sessionId, defectId });
+    notifySessionsChanged('delete-defect-mark');
+    return deleted;
   });
 
   handleTrusted('reqcase:shadow-recorder:purge-test-session-events', async (_event, rawInput: unknown) => {
     const record = isRecord(rawInput) ? rawInput : {};
-    return service.purgeTestSessionEvents(optionalString(record, 'sessionId'));
+    const result = service.purgeTestSessionEvents(optionalString(record, 'sessionId'));
+    notifySessionsChanged('purge-events');
+    return result;
   });
 
   handleTrusted('reqcase:shadow-recorder:update-test-session-meta', async (_event, rawInput: unknown) => {
@@ -1571,7 +1596,7 @@ export function registerReqCaseShadowRecorderIpc(
     if (!sessionId) {
       throw new Error('sessionId is required');
     }
-    return service.updateTestSessionMeta({
+    const updated = service.updateTestSessionMeta({
       sessionId,
       name: record.name,
       notes: record.notes,
@@ -1579,6 +1604,8 @@ export function registerReqCaseShadowRecorderIpc(
       historyRetentionHours: record.historyRetentionHours,
       historyRetentionMaxSegments: record.historyRetentionMaxSegments,
     });
+    notifySessionsChanged('update-meta');
+    return updated;
   });
 
   handleTrusted('reqcase:shadow-recorder:delete-test-session', async (_event, rawInput: unknown) => {
@@ -1588,10 +1615,11 @@ export function registerReqCaseShadowRecorderIpc(
         .filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
         .map((value) => value.trim())
       : [];
-    if (sessionIds.length > 0) {
-      return service.deleteTestSessions(sessionIds);
-    }
-    return service.deleteTestSession(optionalString(record, 'sessionId'));
+    const res = sessionIds.length > 0
+      ? service.deleteTestSessions(sessionIds)
+      : service.deleteTestSession(optionalString(record, 'sessionId'));
+    notifySessionsChanged('delete-session');
+    return res;
   });
 
   ipcMain.handle('reqcase:shadow-recorder:get-test-session-steps', async (_event, input) => {

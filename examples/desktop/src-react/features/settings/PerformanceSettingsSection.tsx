@@ -1,13 +1,15 @@
+import { useEffect, useState } from 'react';
 import type { ChangeEvent, Dispatch, SetStateAction } from 'react';
 
 import type {
   RecorderConfigPayload,
+  RecorderRuntimeHealth,
   RecorderTuningProfile,
 } from '../../../types/contracts';
 import { DEFAULT_BUFFER_BYTES } from '../../lib/tuning-advisor';
 import { t } from '../../lib/i18n';
 import type { VideoEncoderSummary } from '../../lib/video-encoder-summary';
-import { Badge, Button, Field, SelectField } from '../../ui';
+import { Badge, Button, Field, NumericField, SelectField } from '../../ui';
 import styles from './SettingsSection.module.css';
 
 export type PerformanceSettingsSectionProps = {
@@ -24,6 +26,52 @@ export type PerformanceSettingsSectionProps = {
 };
 
 export function PerformanceSettingsSection(props: PerformanceSettingsSectionProps) {
+  const [runtimeHealth, setRuntimeHealth] = useState<RecorderRuntimeHealth | null>(null);
+  const [healthError, setHealthError] = useState('');
+  const [healthLoading, setHealthLoading] = useState(false);
+  const [diagnosticsStatus, setDiagnosticsStatus] = useState('');
+  const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
+
+  const refreshRuntimeHealth = async () => {
+    if (!window.reqcaseShadowRecorder.getRuntimeHealth) {
+      setHealthError('当前版本不支持运行状况检查。');
+      return;
+    }
+    setHealthLoading(true);
+    setHealthError('');
+    try {
+      setRuntimeHealth(await window.reqcaseShadowRecorder.getRuntimeHealth());
+    } catch (error) {
+      setHealthError(error instanceof Error ? error.message : '无法读取运行状况。');
+    } finally {
+      setHealthLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void refreshRuntimeHealth();
+  }, []);
+
+  const exportDiagnostics = async () => {
+    if (!window.reqcaseShadowRecorder.exportDiagnostics) {
+      setDiagnosticsStatus('当前版本不支持诊断导出。');
+      return;
+    }
+    setDiagnosticsLoading(true);
+    setDiagnosticsStatus('');
+    try {
+      const result = await window.reqcaseShadowRecorder.exportDiagnostics();
+      setDiagnosticsStatus(`诊断包已导出：${result.zipPath}`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '';
+      setDiagnosticsStatus(
+        /cancel/i.test(message) ? '已取消诊断包导出。' : message ? `导出失败：${message}` : '导出诊断包失败。',
+      );
+    } finally {
+      setDiagnosticsLoading(false);
+    }
+  };
+
   return (
     <section className={styles.pane} aria-label="性能与高级">
       <header className={styles.header}>
@@ -105,20 +153,18 @@ export function PerformanceSettingsSection(props: PerformanceSettingsSectionProp
         <h3 className={styles.sectionTitle}>高级参数</h3>
 
         <div className={styles.fieldGrid}>
-          <Field
+          <NumericField
             label={t('config.maxBuffer')}
-            type="number"
             min={10}
             max={1024}
             unit="MB"
             value={Math.round(
               (props.config.maxBufferBytes ?? DEFAULT_BUFFER_BYTES) / (1024 * 1024),
             )}
-            onChange={(event) => {
-              const valueMb = Number(event.target.value);
+            onValueChange={(valueMb) => {
               props.setConfig((current) => ({
                 ...current,
-                maxBufferBytes: Math.max(10, valueMb) * 1024 * 1024,
+                maxBufferBytes: Math.round(valueMb) * 1024 * 1024,
               }));
             }}
           />
@@ -171,38 +217,36 @@ export function PerformanceSettingsSection(props: PerformanceSettingsSectionProp
             <option value="disabled">{t('config.reuse.disabled')}</option>
           </SelectField>
 
-          <Field
+          <NumericField
             label={t('config.webpQuality')}
-            type="number"
             min={10}
             max={95}
             value={props.config.webpQuality ?? 75}
-            onChange={(event) =>
+            onValueChange={(webpQuality) =>
               props.setConfig((current) => ({
                 ...current,
-                webpQuality: Number(event.target.value),
+                webpQuality: Math.round(webpQuality),
               }))
             }
           />
 
-          <Field
+          <NumericField
             label={t('config.targetImage')}
-            type="number"
             min={30}
             max={4096}
             unit="KB"
             value={props.config.adaptiveTargetImageKb ?? 100}
-            onChange={(event) =>
+            onValueChange={(adaptiveTargetImageKb) =>
               props.setConfig((current) => ({
                 ...current,
-                adaptiveTargetImageKb: Number(event.target.value),
+                adaptiveTargetImageKb: Math.round(adaptiveTargetImageKb),
               }))
             }
           />
 
           <SelectField
-            label="AI Replay Provider"
-            hint="默认关闭。OpenAI-compatible 可用于 OpenAI / Ollama / LM Studio。"
+            label="AI 回放服务"
+            hint="默认关闭。兼容 OpenAI 的服务可用于 OpenAI、Ollama 或 LM Studio。"
             value={props.config.aiReplayProvider ?? 'disabled'}
             onChange={(event) =>
               props.setConfig((current) => ({
@@ -216,9 +260,9 @@ export function PerformanceSettingsSection(props: PerformanceSettingsSectionProp
               }))
             }
           >
-            <option value="disabled">Disabled - default</option>
-            <option value="mock">Mock - deterministic local</option>
-            <option value="openai_compatible">OpenAI-compatible - cloud/local</option>
+            <option value="disabled">关闭（默认）</option>
+            <option value="mock">模拟（本地确定性结果）</option>
+            <option value="openai_compatible">兼容 OpenAI 的服务（云端或本地）</option>
           </SelectField>
 
           {props.config.aiReplayProvider === 'openai_compatible' ? (
@@ -237,13 +281,13 @@ export function PerformanceSettingsSection(props: PerformanceSettingsSectionProp
                     }
                   />
                   <span className={styles.toggleCopy}>
-                    <strong className={styles.toggleTitle}>启用 AI replay 生成</strong>
+                    <strong className={styles.toggleTitle}>启用 AI 回放步骤生成</strong>
                   </span>
                 </label>
               </div>
 
               <Field
-                label="Base URL"
+                label="服务地址"
                 placeholder="https://api.openai.com/v1/chat/completions"
                 value={props.config.aiReplayOpenAiBaseUrl ?? ''}
                 onChange={(event) =>
@@ -255,7 +299,7 @@ export function PerformanceSettingsSection(props: PerformanceSettingsSectionProp
               />
 
               <Field
-                label="Model"
+                label="模型名称"
                 placeholder="gpt-4o-mini"
                 value={props.config.aiReplayOpenAiModel ?? ''}
                 onChange={(event) =>
@@ -267,7 +311,7 @@ export function PerformanceSettingsSection(props: PerformanceSettingsSectionProp
               />
 
               <Field
-                label="API Key"
+                label="API 密钥"
                 type="password"
                 value={props.config.aiReplayOpenAiApiKey ?? ''}
                 onChange={(event) =>
@@ -278,23 +322,52 @@ export function PerformanceSettingsSection(props: PerformanceSettingsSectionProp
                 }
               />
 
-              <Field
-                label="Timeout (ms)"
-                type="number"
+              <NumericField
+                label="请求超时"
                 min={1000}
                 max={120000}
                 unit="ms"
                 value={props.config.aiReplayOpenAiTimeoutMs ?? 30000}
-                onChange={(event) =>
+                onValueChange={(aiReplayOpenAiTimeoutMs) =>
                   props.setConfig((current) => ({
                     ...current,
-                    aiReplayOpenAiTimeoutMs: Number(event.target.value),
+                    aiReplayOpenAiTimeoutMs: Math.round(aiReplayOpenAiTimeoutMs),
                   }))
                 }
               />
             </>
           ) : null}
         </div>
+      </div>
+
+      <div className={styles.section}>
+        <div className={styles.sectionHeader}>
+          <div>
+            <h3 className={styles.sectionTitle}>运行状况与诊断</h3>
+            <p className={styles.sectionDesc}>
+              {runtimeHealth
+                ? `${runtimeHealth.recording ? '录制中' : '空闲'} · ${runtimeHealth.paused ? '已暂停' : '运行正常'} · ${runtimeHealth.captureBackend}`
+                : healthError || '正在读取运行状况…'}
+            </p>
+          </div>
+          <div className={styles.actionRow}>
+            <Button variant="ghost" size="sm" disabled={healthLoading} onClick={() => void refreshRuntimeHealth()}>
+              {healthLoading ? '检查中…' : '刷新状态'}
+            </Button>
+            <Button variant="secondary" size="sm" disabled={diagnosticsLoading} onClick={() => void exportDiagnostics()}>
+              {diagnosticsLoading ? '导出中…' : '导出诊断包'}
+            </Button>
+          </div>
+        </div>
+        {runtimeHealth ? (
+          <p className={styles.hintText}>
+            传输：{runtimeHealth.transportMode} · 数据：{runtimeHealth.streamPayload} · 差分：{runtimeHealth.effectiveDeltaMode ?? '未启用'}
+            {runtimeHealth.dirtyRectSupported === undefined ? '' : ` · 脏矩形：${runtimeHealth.dirtyRectSupported ? '支持' : '不支持'}`}
+            {runtimeHealth.resourceUsage?.totalCpuPercent === undefined ? '' : ` · CPU：${runtimeHealth.resourceUsage.totalCpuPercent.toFixed(1)}%`}
+            {runtimeHealth.resourceUsage?.totalWorkingSetMb === undefined ? '' : ` · 内存：${runtimeHealth.resourceUsage.totalWorkingSetMb.toFixed(0)} MB`}
+          </p>
+        ) : null}
+        {diagnosticsStatus ? <p className={styles.hintText} role="status">{diagnosticsStatus}</p> : null}
       </div>
 
       {props.error ? <p className={styles.errorBanner}>{props.error}</p> : null}

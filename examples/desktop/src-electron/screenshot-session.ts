@@ -7,6 +7,7 @@ import {
   Notification as ElectronNotification,
   app,
   clipboard,
+  desktopCapturer,
   dialog,
   nativeImage,
   screen,
@@ -20,6 +21,7 @@ import { fileUrlForPath } from './trusted-sender';
 import { installEntryNavigationGuard } from './window-guards';
 import {
   annotationFrameOnDisplay,
+  buildScreenshotPrivacyPayload,
   chooseAnnotationDisplay,
   localDipSegmentOnDisplay,
   normalizeScreenshotDelaySeconds,
@@ -44,7 +46,7 @@ import {
 
 type PrivacyConfig = {
   privacyEnabled?: boolean;
-  maskRegions?: Array<{ x: number; y: number; width: number; height: number }>;
+  maskRegions?: Array<{ x: number; y: number; width: number; height: number; enabled?: boolean; displayId?: string }>;
   screenshotDelaySeconds?: number;
   hideScreenshotUiFromCapture?: boolean;
 };
@@ -69,9 +71,20 @@ type AreaOverlay = {
   release: () => void;
 };
 
+export type PickedPrivacyMaskRegion = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  displayId?: string;
+  coordinateSpace: 'virtual_desktop';
+  dpiScale?: number;
+};
+
 let overlays: AreaOverlay[] = [];
 let activeOverlay: BrowserWindow | null = null;
 let frozen: FrozenShot | null = null;
+let pendingMaskPicker: ((region: PickedPrivacyMaskRegion | null) => void) | null = null;
 let areaDrag: {
   senderId: number;
   displayId: number;
@@ -99,22 +112,29 @@ function notify(title: string, body: string): void {
   new ElectronNotification({ title, body }).show();
 }
 
-function privacyPayload(config: PrivacyConfig | undefined): {
-  privacyEnabled: boolean;
-  masks: Array<{ x: number; y: number; width: number; height: number }>;
-} {
-  const masks = (config?.maskRegions ?? [])
-    .map((region) => ({
-      x: Math.max(0, Math.round(region.x)),
-      y: Math.max(0, Math.round(region.y)),
-      width: Math.max(0, Math.round(region.width)),
-      height: Math.max(0, Math.round(region.height)),
-    }))
-    .filter((region) => region.width > 0 && region.height > 0);
-  return {
-    privacyEnabled: Boolean(config?.privacyEnabled),
-    masks,
-  };
+function privacyPayload(config: PrivacyConfig | undefined) {
+  return buildScreenshotPrivacyPayload(config);
+}
+
+export async function listVisibleWindowsForExclusion(): Promise<
+  Array<{ id: string; windowTitle: string; displayId?: string }>
+> {
+  try {
+    const sources = await desktopCapturer.getSources({
+      types: ['window'],
+      fetchWindowIcons: false,
+      thumbnailSize: { width: 0, height: 0 },
+    });
+    return sources
+      .map((source) => ({
+        id: source.id,
+        windowTitle: (source.name ?? '').trim(),
+        displayId: source.display_id || undefined,
+      }))
+      .filter((entry) => entry.windowTitle.length > 0 && entry.windowTitle !== '影子录制器');
+  } catch {
+    return [];
+  }
 }
 
 function annotationWindow(): BrowserWindow | null {
@@ -129,6 +149,11 @@ function closeOverlay(): void {
   frozen = null;
   activeOverlay = null;
   areaDrag = null;
+  if (pendingMaskPicker) {
+    const resolve = pendingMaskPicker;
+    pendingMaskPicker = null;
+    resolve(null);
+  }
   const current = overlays;
   overlays = [];
   for (const entry of current) {
@@ -227,6 +252,11 @@ function createAreaOverlay(plan: AreaOverlayPlan): AreaOverlay {
     }
     if (areaDrag?.senderId === senderId) {
       areaDrag = null;
+    }
+    if (overlays.length === 0 && pendingMaskPicker) {
+      const resolve = pendingMaskPicker;
+      pendingMaskPicker = null;
+      resolve(null);
     }
   });
   const trustedOverlay = bindTrustedDataDocument(
@@ -705,6 +735,25 @@ export async function beginAreaScreenshot(
   );
 }
 
+export async function pickPrivacyMaskRegion(
+  readConfig: () => PrivacyConfig | undefined,
+): Promise<PickedPrivacyMaskRegion | null> {
+  closeOverlay();
+  readPrivacy = readConfig;
+  const opened = openAreaOverlays();
+  const cursor = screen.getCursorScreenPoint();
+  const nearest = screen.getDisplayNearestPoint(cursor);
+  const focused = opened.entries.find((entry) => entry.displayId === nearest.id) ?? opened.entries[0];
+  if (!focused || focused.window.isDestroyed()) {
+    closeOverlay();
+    return null;
+  }
+  focused.window.focus();
+  return new Promise<PickedPrivacyMaskRegion | null>((resolve) => {
+    pendingMaskPicker = resolve;
+  });
+}
+
 export async function captureInstantScreenshot(
   mode: 'monitor' | 'window',
   readConfig: () => PrivacyConfig | undefined,
@@ -886,6 +935,21 @@ export async function confirmAreaSelection(value: unknown, sender?: WebContents)
   if (!physical) {
     return { ok: false, message: '选区太小' };
   }
+  if (pendingMaskPicker) {
+    const resolve = pendingMaskPicker;
+    pendingMaskPicker = null;
+    closeOverlay();
+    resolve({
+      x: physical.x,
+      y: physical.y,
+      width: physical.width,
+      height: physical.height,
+      displayId: String(entry.displayId),
+      coordinateSpace: 'virtual_desktop',
+      dpiScale: entry.scaleFactor,
+    });
+    return { ok: true };
+  }
   activeOverlay = window;
   hideAreaOverlays();
   window.hide();
@@ -1015,6 +1079,21 @@ export async function confirmCrossDisplaySelection(sender?: WebContents): Promis
     return { ok: false, message: '选区无效' };
   }
   publishRemoteSegments(drag.senderId, null, null);
+  if (pendingMaskPicker) {
+    const resolve = pendingMaskPicker;
+    pendingMaskPicker = null;
+    closeOverlay();
+    resolve({
+      x: physical.x,
+      y: physical.y,
+      width: physical.width,
+      height: physical.height,
+      displayId: String(host.displayId),
+      coordinateSpace: 'virtual_desktop',
+      dpiScale: host.scaleFactor,
+    });
+    return { ok: true, showHere: false };
+  }
   activeOverlay = host.window;
   hideAreaOverlays();
   try {
@@ -1106,14 +1185,27 @@ export function closePinnedScreenshot(id: string): void {
   }
 }
 
-export function listScreenshotHistory(): Array<HistoryItem & { filePath: string }> {
+export function listScreenshotHistory(): Array<HistoryItem & { filePath: string; thumbnailDataUrl?: string }> {
   const directory = historyDirectory();
   return readHistory()
     .filter((item) => existsSync(path.join(directory, item.fileName)))
-    .map((item) => ({
-      ...item,
-      filePath: path.join(directory, item.fileName),
-    }));
+    .map((item) => {
+      const filePath = path.join(directory, item.fileName);
+      let thumbnailDataUrl: string | undefined;
+      try {
+        const img = nativeImage.createFromPath(filePath);
+        if (!img.isEmpty()) {
+          thumbnailDataUrl = img.resize({ width: 96 }).toDataURL();
+        }
+      } catch {
+        thumbnailDataUrl = undefined;
+      }
+      return {
+        ...item,
+        filePath,
+        thumbnailDataUrl,
+      };
+    });
 }
 
 export function pinScreenshotHistory(id: string): { ok: boolean; message: string } {

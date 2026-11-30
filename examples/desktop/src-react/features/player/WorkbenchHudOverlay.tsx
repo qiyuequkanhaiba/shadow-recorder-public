@@ -1,3 +1,4 @@
+import { ChevronDown, ChevronUp, Zap } from 'lucide-react';
 import type {
   RecorderMetrics,
   RecorderResourceUsage,
@@ -92,12 +93,15 @@ export function WorkbenchHudOverlay(props: WorkbenchHudOverlayProps) {
             >
               <span className={styles.telemetryPillDot} />
               <span className={styles.telemetryPillText}>
-                ⚡ 遥测{' '}
-                {typeof props.metrics?.lastCaptureLatencyMs === 'number'
-                  ? `${props.metrics.lastCaptureLatencyMs.toFixed(1)}ms`
-                  : backendLabel}
+                <Zap size={12} aria-hidden="true" />
+                <span>
+                  遥测{' '}
+                  {typeof props.metrics?.lastCaptureLatencyMs === 'number'
+                    ? `${props.metrics.lastCaptureLatencyMs.toFixed(1)}ms`
+                    : backendLabel}
+                </span>
               </span>
-              <span className={styles.telemetryPillArrow}>▾</span>
+              <span className={styles.telemetryPillArrow}><ChevronDown size={12} aria-hidden="true" /></span>
             </button>
           ) : (
             <>
@@ -134,7 +138,7 @@ export function WorkbenchHudOverlay(props: WorkbenchHudOverlayProps) {
                 title="收起遥测指标 (点击折叠)"
                 aria-label="收起遥测指标"
               >
-                {backendLabel} ▴
+                {backendLabel} <ChevronUp size={12} aria-hidden="true" />
               </button>
             </>
           )}

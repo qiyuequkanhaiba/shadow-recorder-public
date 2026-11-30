@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
+import { Pencil } from 'lucide-react';
 import type { TestSessionState } from '../../../types/contracts';
-import type { TestSessionOperationTailResult } from '../../../types/operation-contracts';
+import type { SessionCapabilities, TestSessionOperationTailResult } from '../../../types/operation-contracts';
 import type { OperationReviewStatus } from '../../lib/operation-adapter';
 import { Badge } from '../../ui/Badge';
 import { Button } from '../../ui/Button';
@@ -9,6 +10,7 @@ import styles from './RecordingReview.module.css';
 export type ReviewSessionInfoCardProps = {
   session: TestSessionState | null;
   enabled?: boolean;
+  capabilities?: SessionCapabilities | null;
   totalOperations: number;
   visibleOperations: number;
   layoutMode: 'split' | 'inline';
@@ -30,6 +32,7 @@ export type ReviewSessionInfoCardProps = {
 export function ReviewSessionInfoCard({
   session,
   enabled,
+  capabilities,
   totalOperations,
   visibleOperations,
   layoutMode,
@@ -50,6 +53,7 @@ export function ReviewSessionInfoCard({
   const [isEditing, setIsEditing] = useState(false);
   const [name, setName] = useState(session?.name || '');
   const [notes, setNotes] = useState(session?.notes || '');
+  const canEditMeta = capabilities?.canEditMeta !== false;
 
   const handleSave = async () => {
     await onSaveMeta(name, notes);
@@ -113,13 +117,19 @@ export function ReviewSessionInfoCard({
             <Button
               variant="ghost"
               size="sm"
+              disabled={!canEditMeta}
+              title={!canEditMeta ? (capabilities?.readOnlyReason ?? '当前会话为只读') : undefined}
               onClick={() => {
                 setName(session?.name || '');
                 setNotes(session?.notes || '');
                 setIsEditing(!isEditing);
               }}
             >
-              {isEditing ? '取消' : '✏️ 编辑'}
+              {isEditing ? '取消' : (
+                <>
+                  <Pencil size={13} aria-hidden="true" /> 编辑
+                </>
+              )}
             </Button>
           </div>
         </div>

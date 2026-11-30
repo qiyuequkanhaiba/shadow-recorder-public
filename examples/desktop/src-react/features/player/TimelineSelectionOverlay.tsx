@@ -1,6 +1,7 @@
 import { useCallback, useRef } from 'react';
 import type { PointerEvent as ReactPointerEvent, RefObject } from 'react';
 import clsx from 'clsx';
+import { Scissors } from 'lucide-react';
 
 import { clientXToPlaybackMs } from './timeline-geometry';
 import styles from './Timeline.module.css';
@@ -75,7 +76,8 @@ export function TimelineSelectionOverlay({
         className={styles.selectionBadge}
         title="当前导出选区时长"
       >
-        ✂️ {((Math.abs(selection.outPlaybackMs - selection.inPlaybackMs)) / 1000).toFixed(1)}s
+        <Scissors size={11} aria-hidden="true" />
+        <span>{((Math.abs(selection.outPlaybackMs - selection.inPlaybackMs)) / 1000).toFixed(1)}s</span>
       </div>
       <div
         className={clsx(styles.selectionHandle, styles.handleIn)}

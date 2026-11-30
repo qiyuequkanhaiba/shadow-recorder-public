@@ -1,22 +1,23 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 
 import type {
   RecorderConfigPayload,
   RecorderPersistedSettings,
+  RecorderRuntimeHealth,
   RecorderTuningProfile,
   TestSessionPlaybackFocus,
 } from '../../types/contracts';
+import { GlobalErrorBanner } from '../app/GlobalErrorBanner';
 import { TopBar } from '../app/TopBar';
 import { cloneConfig, countUnsavedConfigChanges } from '../app/config-baseline';
 import {
-  formatElapsedClock,
   useAvailableDisplays,
-  useElapsedRecordingClock,
   useExportProgressToast,
 } from '../app/recorder-page-effects';
 import { ToastBanner, useToast } from '../app/toast';
 import { Button } from '../ui/Button';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { RecorderPlaybackStage } from '../components/RecorderPlaybackStage';
 import { HistorySessionPanel } from '../features/evidence/HistorySessionPanel';
 import { RecordingReviewPanel } from '../features/evidence/RecordingReviewPanel';
@@ -24,7 +25,9 @@ import { SessionListRail } from '../features/evidence/SessionListRail';
 import {
   SettingsWorkspace,
   type ConfigApplyFeedback,
+  type SettingsNavId,
 } from '../features/settings/SettingsWorkspace';
+import styles from './RecorderPage.module.css';
 import { useRecorderBootstrap } from '../hooks/useRecorderBootstrap';
 import { useRecorderDashboardSnapshot } from '../hooks/useRecorderDashboardSnapshot';
 import { useRecorderRuntime } from '../hooks/useRecorderRuntime';
@@ -52,11 +55,15 @@ export function RecorderPage() {
   const [error, setError] = useState('');
   const [configApplyFeedback, setConfigApplyFeedback] = useState<ConfigApplyFeedback>(IDLE_CONFIG_APPLY_FEEDBACK);
   const [playbackFocus, setPlaybackFocus] = useState<TestSessionPlaybackFocus | null>(null);
-  const { availableDisplays, displaysLoading } = useAvailableDisplays(activeTab);
+  const { availableDisplays, displaysLoading, refreshDisplays } = useAvailableDisplays(activeTab);
+  const [settingsNav, setSettingsNav] = useState<SettingsNavId>('recording');
+  const [reviewWallClockMs, setReviewWallClockMs] = useState<number | null>(null);
   const [historySelection, setHistorySelection] = useState<string[]>([]);
   const [selectionRevealSeq, setSelectionRevealSeq] = useState(0);
   const [isSelectionMode, setIsSelectionMode] = useState(false);
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
   const [semanticReviewSessionId, setSemanticReviewSessionId] = useState<string | null>(null);
+  const [runtimeHealth, setRuntimeHealth] = useState<RecorderRuntimeHealth | null>(null);
   const { toast, showToast } = useToast(2600);
   const noopHydrateFromSettings = useCallback(() => {}, []);
 
@@ -133,12 +140,6 @@ export function RecorderPage() {
     segments: dashboard.recentSegments,
   });
 
-  const elapsedMs = useElapsedRecordingClock({
-    isRecording: runtime.isRecording,
-    isPaused: runtime.isPaused,
-    startedAtMs: dashboard.activeSession?.startedAtMs,
-  });
-
   useExportProgressToast(showToast);
 
   async function runBusyTask(task: () => Promise<void>): Promise<boolean> {
@@ -163,8 +164,8 @@ export function RecorderPage() {
     return runBusyTask(runtime.stopRecording);
   }
 
-  async function handleHideToTray(): Promise<void> {
-    await runBusyTask(runtime.hideToTray);
+  async function handleHideToTray(): Promise<boolean> {
+    return runBusyTask(runtime.hideToTray);
   }
 
   async function handleRecPillClick(): Promise<void> {
@@ -211,18 +212,49 @@ export function RecorderPage() {
     return () => clearTimeout(timer);
   }, [configApplyFeedback.status]);
 
+  const actionStateRef = useRef({
+    isRecording: runtime.isRecording,
+    busy,
+    handleStart,
+    handleStop,
+  });
+  actionStateRef.current = {
+    isRecording: runtime.isRecording,
+    busy,
+    handleStart,
+    handleStop,
+  };
+
   useEffect(() => {
     const unbindStart = window.reqcaseShadowRecorder.onActionStart(() => {
-      if (!runtime.isRecording && !busy) void handleStart();
+      const current = actionStateRef.current;
+      if (!current.isRecording && !current.busy) void current.handleStart();
     });
     const unbindStop = window.reqcaseShadowRecorder.onActionStop(() => {
-      if (runtime.isRecording && !busy) void handleStop();
+      const current = actionStateRef.current;
+      if (current.isRecording && !current.busy) void current.handleStop();
+    });
+    const unbindShortcutStatus = window.reqcaseShadowRecorder.onShortcutStatus?.((status) => {
+      showToast(status.body, status.tone);
+    });
+    const refreshHealth = () => {
+      void window.reqcaseShadowRecorder.getRuntimeHealth?.()
+        .then((health) => {
+          if (health) setRuntimeHealth(health);
+        })
+        .catch(() => undefined);
+    };
+    refreshHealth();
+    const unbindSessionsChanged = window.reqcaseShadowRecorder.onSessionsChanged?.(() => {
+      refreshHealth();
     });
     return () => {
       unbindStart();
       unbindStop();
+      unbindShortcutStatus?.();
+      unbindSessionsChanged?.();
     };
-  }, [busy, runtime.isRecording]);
+  }, [showToast]);
 
   useEffect(() => {
     const validIds = new Set(dashboard.sessions.map((session) => session.sessionId));
@@ -233,12 +265,16 @@ export function RecorderPage() {
   }, [dashboard.sessions]);
 
   const recPillState = !runtime.isRecording ? 'idle' : runtime.isPaused ? 'paused' : 'recording';
-  const recPillLabel = !runtime.isRecording ? '待机就绪' : runtime.isPaused ? '已暂停' : formatElapsedClock(elapsedMs);
+  const recPillLabel = !runtime.isRecording ? '待机就绪' : runtime.isPaused ? '已暂停' : '录制中';
   const recPillAction = !runtime.isRecording ? '开始录制' : runtime.isPaused ? '继续录制' : '暂停录制';
 
   const semanticRecordingEnabled = config.semanticRecordingEnabled ?? !!config.defectEvidenceEnabled;
   const historySession = dashboard.selectedSession ?? dashboard.activeSession;
   const showSemanticReview = semanticReviewSessionId != null && semanticReviewSessionId === historySession?.sessionId;
+
+  useEffect(() => {
+    setReviewWallClockMs(null);
+  }, [historySession?.sessionId]);
   const historicalSessionIds = dashboard.sessions
     .filter((session) => session.status !== 'active' && session.status !== 'paused')
     .map((session) => session.sessionId);
@@ -248,6 +284,7 @@ export function RecorderPage() {
       return;
     }
     const toDelete = [...historySelection];
+    setDeleteConfirmOpen(false);
     setBusy(true);
     try {
       const result = await dashboard.deleteSessions(toDelete);
@@ -318,6 +355,15 @@ export function RecorderPage() {
             recPillLabel={recPillLabel}
             recPillAction={recPillAction}
             isRecording={runtime.isRecording}
+            isPaused={runtime.isPaused}
+            recordingStartedAtMs={dashboard.activeSession?.startedAtMs}
+            unsavedCount={unsavedCount}
+            diskFreeBytes={runtimeHealth?.diskFreeBytes}
+            diskLowWarning={runtimeHealth?.diskLowWarning}
+            onOpenStorageSettings={() => {
+              setSettingsNav('recording');
+              setActiveTab('settings');
+            }}
             busy={busy}
             onRecPillClick={() => {
               void handleRecPillClick();
@@ -330,13 +376,15 @@ export function RecorderPage() {
               });
             }}
             onFloatingIslandClick={() => {
-              showToast('已唤起桌面极简透明悬浮窗');
-              void handleHideToTray();
+              void handleHideToTray().then((ok) => {
+                if (ok) showToast('已唤起桌面极简透明悬浮窗');
+              });
             }}
             themeResolved={theme.resolved}
             themeLabel={theme.label}
             onCycleTheme={theme.cycleMode}
           />
+          <GlobalErrorBanner message={error} onDismiss={() => setError('')} />
 
           <div className="app-tab-panels">
             {activeTab === 'main' ? (
@@ -381,9 +429,9 @@ export function RecorderPage() {
                 role="tabpanel"
                 id="panel-evidence"
                 aria-labelledby="tab-evidence"
-                style={{ height: '100%', minHeight: 0 }}
+                className={styles.panelFill}
               >
-                <div className="evidence-layout-b" style={{ display: 'flex', height: '100%', minHeight: 0, overflow: 'hidden' }}>
+                <div className={styles.evidenceLayout}>
                   <SessionListRail
                     sessions={dashboard.sessions}
                     selectedSessionId={dashboard.selectedSessionId}
@@ -395,50 +443,60 @@ export function RecorderPage() {
                     isSelectionMode={isSelectionMode}
                     onToggleSelectionMode={setIsSelectionMode}
                     onDeleteSelected={() => {
-                      void handleDeleteSelectedSessions();
+                      if (historySelection.length > 0 && !busy) setDeleteConfirmOpen(true);
                     }}
                     busy={busy}
                     onCopyNotice={showToast}
                   />
-                  <div className="evidence-layout-b-main" style={{ flex: '1 1 auto', minWidth: 0, height: '100%', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
-                    {showSemanticReview ? (
-                      <div className="history-semantic-review" style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: '8px' }}>
-                        <div style={{ padding: '8px 16px 0 16px' }}>
-                          <Button
-                            variant="secondary"
-                            size="sm"
-                            onClick={() => setSemanticReviewSessionId(null)}
-                          >
-                            返回历史记录
-                          </Button>
-                        </div>
-                        <RecordingReviewPanel
+                  <div className={styles.evidenceMain}>
+                    <div className={showSemanticReview ? styles.evidenceSplit : styles.evidenceSingle}>
+                      <div className={styles.evidencePlayerPane}>
+                        <HistorySessionPanel
                           session={historySession}
-                          isRecording={runtime.isRecording}
-                          enabled
-                          preWindowSeconds={config.defectPreWindowSeconds}
-                          postWindowSeconds={config.defectPostWindowSeconds}
-                          onPlaybackFocusChange={setPlaybackFocus}
+                          semanticEnabled={semanticRecordingEnabled}
+                          semanticReviewOpen={showSemanticReview}
+                          playbackFocus={playbackFocus}
+                          onCurrentWallClockChange={setReviewWallClockMs}
+                          onOpenSemanticReview={() => {
+                            if (!historySession) return;
+                            setSemanticReviewSessionId((current) =>
+                              current === historySession.sessionId ? null : historySession.sessionId,
+                            );
+                          }}
                           onError={setError}
-                          toUiErrorMessage={toUiErrorMessage}
-                          onMetaSaved={() => { void dashboard.refresh(); }}
                           onNotice={showToast}
+                          onMetaSaved={() => { void dashboard.refresh(); }}
                         />
                       </div>
-                    ) : (
-                      <HistorySessionPanel
-                        session={historySession}
-                        semanticEnabled={semanticRecordingEnabled}
-                        onOpenSemanticReview={() => {
-                          if (historySession) {
-                            setSemanticReviewSessionId(historySession.sessionId);
-                          }
-                        }}
-                        onError={setError}
-                        onNotice={showToast}
-                        onMetaSaved={() => { void dashboard.refresh(); }}
-                      />
-                    )}
+                      {showSemanticReview ? (
+                        <div className={styles.evidenceReviewPane}>
+                          <div className={styles.evidenceReviewBar}>
+                            <span className={styles.evidenceReviewTitle}>语义步骤与缺陷联动审查</span>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              onClick={() => setSemanticReviewSessionId(null)}
+                            >
+                              收起审查
+                            </Button>
+                          </div>
+                          <RecordingReviewPanel
+                            session={historySession}
+                            isRecording={runtime.isRecording}
+                            enabled
+                            preWindowSeconds={config.defectPreWindowSeconds}
+                            postWindowSeconds={config.defectPostWindowSeconds}
+                            currentWallClockMs={reviewWallClockMs}
+                            onPlaybackFocusChange={setPlaybackFocus}
+                            onError={setError}
+                            toUiErrorMessage={toUiErrorMessage}
+                            onOpenSettings={() => setActiveTab('settings')}
+                            onMetaSaved={() => { void dashboard.refresh(); }}
+                            onNotice={showToast}
+                          />
+                        </div>
+                      ) : null}
+                    </div>
                   </div>
                 </div>
               </section>
@@ -448,7 +506,7 @@ export function RecorderPage() {
                 role="tabpanel"
                 id="panel-settings"
                 aria-labelledby="tab-settings"
-                style={{ height: '100%', minHeight: 0 }}
+                className={styles.panelFill}
               >
                 <SettingsWorkspace
                   config={config}
@@ -456,15 +514,19 @@ export function RecorderPage() {
                   unsavedCount={unsavedCount}
                   onApplyConfig={handleApplyConfig}
                   onDiscardConfig={handleDiscardConfig}
+                  onRestoreDefaults={() => setConfig(cloneConfig(DEFAULT_CONFIG))}
+                  activeNav={settingsNav}
+                  onSelectNav={setSettingsNav}
                   recommendation={tuning.recommendation}
                   profileLabels={tuning.profileLabels}
                   autoApplyRecommendedOnStartup={tuning.autoApplyRecommendedOnStartup}
                   availableDisplays={availableDisplays}
                   displaysLoading={displaysLoading}
+                  onRefreshDisplays={() => { void refreshDisplays(); }}
                   onToggleAutoApply={handleToggleAutoApply}
                   onApplyProfile={handleApplyProfile}
                   busy={busy}
-                  error={error}
+                  error=""
                   applyFeedback={configApplyFeedback}
                   encoderSummary={encoderSummary}
                 />
@@ -472,6 +534,15 @@ export function RecorderPage() {
             ) : null}
           </div>
           <ToastBanner toast={toast} />
+          <ConfirmDialog
+            open={deleteConfirmOpen}
+            title="删除历史会话？"
+            description={`将永久删除所选 ${historySelection.length} 条历史会话。正在录制、使用中或只读的会话会被跳过。`}
+            confirmLabel="删除会话"
+            busy={busy}
+            onCancel={() => setDeleteConfirmOpen(false)}
+            onConfirm={() => { void handleDeleteSelectedSessions(); }}
+          />
         </div>
       </section>
     </main>

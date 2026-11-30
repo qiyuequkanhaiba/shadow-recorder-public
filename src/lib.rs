@@ -469,11 +469,23 @@ pub fn mark_test_defect(
             note: input.note,
             expected: input.expected,
             actual: input.actual,
+            severity: input.severity,
             marked_at_ms,
             pre_window_seconds: input.pre_window_seconds,
             post_window_seconds: input.post_window_seconds,
         })
         .map(Into::into)
+        .map_err(map_session_error)
+}
+
+#[napi]
+pub fn delete_test_defect_mark_range(
+    session_id: String,
+    defect_id: String,
+) -> Result<u32> {
+    TEST_SESSION_MANAGER
+        .delete_defect_mark_protected_range(&session_id, &defect_id)
+        .map(|ranges| u32::try_from(ranges.len()).unwrap_or(u32::MAX))
         .map_err(map_session_error)
 }
 
@@ -784,10 +796,12 @@ pub fn disk_free_bytes(path: String) -> Result<f64> {
 
 #[napi(object)]
 pub struct JsScreenshotMask {
-    pub x: u32,
-    pub y: u32,
+    pub x: i32,
+    pub y: i32,
     pub width: u32,
     pub height: u32,
+    pub enabled: Option<bool>,
+    pub display_id: Option<String>,
 }
 
 #[napi(object)]
@@ -831,6 +845,8 @@ pub fn capture_screenshot(
                     width: mask.width,
                     height: mask.height,
                     label: String::new(),
+                    enabled: mask.enabled.unwrap_or(true),
+                    display_id: mask.display_id,
                 })
                 .collect(),
         })

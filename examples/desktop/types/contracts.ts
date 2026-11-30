@@ -35,6 +35,7 @@ export type TestSessionTimelineEventType =
   | 'session_stopped'
   | 'step_captured'
   | 'note_added'
+  | 'defect_marked'
   | 'app_log_added'
   | 'window_foreground_changed'
   | 'window_focus_changed'
@@ -128,6 +129,47 @@ export interface RecorderMaskRegionPayload {
   width: number;
   height: number;
   label?: string;
+  enabled?: boolean;
+  displayId?: string;
+  coordinateSpace?: 'virtual_desktop' | 'display_local';
+  dpiScale?: number;
+}
+
+export type DefectSeverity = 'blocker' | 'critical' | 'major' | 'minor';
+
+export interface StructuredDefectMark {
+  schemaVersion: 1;
+  defectId: string;
+  sessionId: string;
+  severity: DefectSeverity;
+  note: string;
+  expected?: string;
+  actual?: string;
+  markedAtMs: number;
+  windowStartMs: number;
+  windowEndMs: number;
+  preWindowSeconds: number;
+  postWindowSeconds: number;
+  stepCount: number;
+  createdAtMs: number;
+  updatedAtMs: number;
+  deleted?: boolean;
+}
+
+export interface DefectMarkUpdateInput {
+  sessionId: string;
+  defectId: string;
+  note?: string;
+  expected?: string;
+  actual?: string;
+  severity?: DefectSeverity;
+  windowStartMs?: number;
+  windowEndMs?: number;
+}
+
+export interface DefectMarkDeleteInput {
+  sessionId: string;
+  defectId: string;
 }
 
 export type ReplayStepProviderName = 'disabled' | 'mock' | 'openai_compatible';
@@ -139,9 +181,36 @@ export interface OpenAiCompatibleConfigPayload {
   timeoutMs: number;
 }
 
+export interface OperationReplayContext {
+  operationId: string;
+  sequence: number;
+  title: string;
+  businessAlias?: string;
+  actionKind: string;
+  targetName?: string;
+  resultSummary?: string;
+  outcomeStatus?: string;
+  manualNote?: string;
+  ignored?: boolean;
+  processName?: string;
+  windowTitle?: string;
+  relativeMsFromSessionStart?: number;
+}
+
+export interface OperationReplayDefectContext {
+  sessionName?: string;
+  note?: string;
+  expected?: string;
+  actual?: string;
+  severity?: 'blocker' | 'critical' | 'major' | 'minor';
+}
+
 export interface ReplayStepGenerateInput {
   provider?: ReplayStepProviderName;
   contexts?: StructuredStepContext[];
+  operations?: OperationReplayContext[];
+  defect?: OperationReplayDefectContext;
+  templateFormat?: 'plain' | 'markdown' | 'zentao' | 'jira';
   aiEnabled?: boolean;
   privacyAcknowledgedAt?: string;
   openAiCompatible?: OpenAiCompatibleConfigPayload;
@@ -217,6 +286,8 @@ export interface RecorderConfigPayload {
   maskRegions?: RecorderMaskRegionPayload[];
   shortcutStartRecording?: string;
   shortcutStopRecording?: string;
+  shortcutPauseRecording?: string;
+  shortcutMarkDefect?: string;
   shortcutCaptureArea?: string;
   shortcutCaptureMonitor?: string;
   shortcutCaptureWindow?: string;
@@ -228,6 +299,16 @@ export interface RecorderConfigPayload {
   minFreeBytesToStart?: number;
   /** Free bytes that stop an active recording. Default 1 GiB. */
   minFreeBytesWhileRecording?: number;
+  /** Optional audio capture master switch. Default false. */
+  audioCaptureEnabled?: boolean;
+  /** Capture system loopback audio (WASAPI). Default false. */
+  systemAudioEnabled?: boolean;
+  /** Capture microphone input. Default false. */
+  microphoneCaptureEnabled?: boolean;
+  /** Optional microphone device identifier/name. */
+  microphoneDeviceName?: string;
+  /** Explicit user privacy acknowledgment timestamp required before enabling audio. */
+  audioPrivacyAcknowledgedAt?: string;
   [key: string]: unknown;
 }
 
@@ -609,7 +690,37 @@ export interface RecorderRuntimeHealth {
   dirtyRectSupported?: boolean;
   metrics: RecorderMetrics;
   resourceUsage?: RecorderResourceUsage | null;
+  diskFreeBytes?: number | null;
+  diskLowWarning?: boolean;
   [key: string]: unknown;
+}
+
+export interface EvidenceIndexSessionRow {
+  sessionId: string;
+  createdAtMs: number;
+  appVersion: string;
+  nativeVersion: string;
+  manifestPath: string;
+}
+
+export interface EvidenceIndexFileRow {
+  id: number;
+  sessionId: string;
+  relativePath: string;
+  bytes: number;
+  sha256: string;
+}
+
+export interface EvidenceIndexSearchQuery {
+  sessionId?: string;
+  pathContains?: string;
+  sha256?: string;
+  limit?: number;
+}
+
+export interface EvidenceIndexSearchResult {
+  sessions: EvidenceIndexSessionRow[];
+  files: Array<EvidenceIndexFileRow & { manifestPath: string; createdAtMs: number }>;
 }
 
 export interface TimelineItem {
@@ -656,6 +767,9 @@ export type {
   OperationUiElementPathEntry,
   OperationUiStateSnapshot,
   OperationVideoRange,
+  EditableOperationField,
+  SessionCapabilities,
+  SessionCapabilitySourceKind,
   StateTransition,
   StateTransitionConfidence,
   StateTransitionKind,

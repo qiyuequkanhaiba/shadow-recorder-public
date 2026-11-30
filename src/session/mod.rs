@@ -31,6 +31,7 @@ mod step_builder;
 mod system_events;
 pub(crate) mod uia_enricher;
 mod uia_observer;
+mod uia_observer_helpers;
 mod uia_state_cache;
 mod video_encoder;
 mod video_ring;

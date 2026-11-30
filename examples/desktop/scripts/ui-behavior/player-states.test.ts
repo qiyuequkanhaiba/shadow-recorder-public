@@ -10,6 +10,8 @@ import { DEFAULT_CONFIG } from '../../src-react/lib/tuning-advisor';
 import { STUDIO_SEGMENT_LIMIT } from '../../src-react/lib/studio-segment-window';
 import { RecorderPlaybackStage } from '../../src-react/components/RecorderPlaybackStage';
 import { HistorySessionPanel } from '../../src-react/features/evidence/HistorySessionPanel';
+import { normalizeOperationRecord } from '../../src-react/lib/operation-adapter';
+import { RecorderPage } from '../../src-react/pages/RecorderPage';
 import type { TestSessionState, TestSessionVideoSegment } from '../../types/contracts';
 
 async function flushMicrotasks(): Promise<void> {
@@ -564,11 +566,101 @@ async function testReviewPlayerPrevNextResumeAndEmptyReset(): Promise<void> {
   cleanup();
 }
 
+async function testEvidenceDualPaneLinkedReviewKeepsVideoMounted(): Promise<void> {
+  const session = createMockSession({
+    sessionId: 'session-split-1',
+    name: '双栏联动审查测试',
+    status: 'stopped',
+    startedAtMs: 1700000000000,
+    endedAtMs: 1700000010000,
+  });
+  const seg = createMockVideoSegment({
+    segmentId: 'seg-split-1',
+    sessionId: 'session-split-1',
+    streamId: 'stream-1',
+    displayId: 'display-primary',
+    startedAtMs: 1700000000000,
+    endedAtMs: 1700000010000,
+    durationMs: 10000,
+  });
+  const op = normalizeOperationRecord(
+    {
+      operationId: 'op-split-1',
+      sessionId: session.sessionId,
+      sequence: 1,
+      startedAtMs: 1700000006000,
+      endedAtMs: 1700000006200,
+      relativeMsFromSessionStart: 6000,
+      title: '点击查询按钮',
+      resultSummary: '加载完成',
+      action: { kind: 'click', target: { name: 'SearchBtn' }, displayId: 'display-primary' },
+      outcome: { status: 'confirmed', summary: '加载完成' },
+    },
+    session.sessionId,
+    0,
+  );
+
+  installMockShadowRecorderBridge({
+    sessions: [session],
+    videoSegments: [seg],
+  });
+  (window as any).reqcaseShadowRecorder.getTestSessionOperations = async () => ({
+    sessionId: session.sessionId,
+    source: 'historical',
+    sourceVersion: 1,
+    totalCount: 1,
+    hasMore: false,
+    reset: true,
+    nextCursor: undefined,
+    readOnly: false,
+    items: [op],
+    diagnostics: [],
+  });
+
+  const { container } = render(React.createElement(RecorderPage));
+  await flushMicrotasks();
+
+  await act(async () => {
+    fireEvent.click(document.getElementById('tab-evidence')!);
+  });
+  await flushMicrotasks();
+
+  const videoBefore = container.querySelector('video') as HTMLVideoElement | null;
+  assert.ok(videoBefore, 'history player <video> must mount in evidence tab');
+  Object.defineProperty(videoBefore, 'duration', { configurable: true, value: 10 });
+  await act(async () => {
+    fireEvent.loadedMetadata(videoBefore);
+  });
+  await flushMicrotasks();
+
+  const semanticBtn = screen.getByRole('button', { name: /语义步骤/ });
+  await act(async () => {
+    fireEvent.click(semanticBtn);
+  });
+  await flushMicrotasks();
+
+  assert.ok(screen.getByRole('button', { name: '收起审查' }));
+  const videoAfterOpen = container.querySelector('video') as HTMLVideoElement | null;
+  assert.equal(videoAfterOpen, videoBefore, 'toggling split review pane must not unmount <video>');
+
+  const opRow = container.querySelector('[data-operation-id="op-split-1"]') as HTMLElement;
+  assert.ok(opRow);
+  await act(async () => {
+    fireEvent.click(opRow);
+  });
+  await flushMicrotasks();
+
+  assert.equal(videoAfterOpen?.currentTime, 6);
+
+  cleanup();
+}
+
 async function main(): Promise<void> {
   await testWorkbenchPlayerStates();
   await testReviewPlayerStates();
   await testReviewPlayerSegmentPlaybackRangeLimitAndErrorReset();
   await testReviewPlayerPrevNextResumeAndEmptyReset();
+  await testEvidenceDualPaneLinkedReviewKeepsVideoMounted();
   console.log('[ui-behavior:player-states] PASS');
   process.exit(0);
 }

@@ -1317,6 +1317,7 @@ function registerIpc(): void {
     },
     setFloatingToolbarCollapsed,
     getFloatingToolbarState,
+    isFloatingToolbarVisible: () => Boolean(toolbarWindow && !toolbarWindow.isDestroyed() && toolbarWindow.isVisible()),
     setUiTheme,
     fitFloatingToolbarSize,
     moveFloatingToolbar,

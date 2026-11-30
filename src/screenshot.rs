@@ -263,11 +263,11 @@ pub fn paint_solid_masks(
         return;
     }
     for mask in masks {
-        if mask.width == 0 || mask.height == 0 {
+        if !mask.enabled || mask.width == 0 || mask.height == 0 {
             continue;
         }
-        let mask_left = mask.x as i32 - origin_x;
-        let mask_top = mask.y as i32 - origin_y;
+        let mask_left = mask.x - origin_x;
+        let mask_top = mask.y - origin_y;
         let mask_right = mask_left.saturating_add(mask.width as i32);
         let mask_bottom = mask_top.saturating_add(mask.height as i32);
         let left = mask_left.max(0).min(width as i32);
@@ -592,6 +592,7 @@ mod tests {
                 width: 2,
                 height: 1,
                 label: "secret".to_string(),
+                ..MaskRegion::default()
             }],
         );
         assert_eq!(&pixels[0..4], &pixel(1, 2, 3));
@@ -613,6 +614,7 @@ mod tests {
             width: 1,
             height: 1,
             label: String::new(),
+            ..MaskRegion::default()
         };
         let selection = ScreenshotRect {
             x: 10,
@@ -680,6 +682,7 @@ mod tests {
                 width: 1,
                 height: 1,
                 label: String::new(),
+                ..MaskRegion::default()
             }],
         )
         .expect("stitched png");

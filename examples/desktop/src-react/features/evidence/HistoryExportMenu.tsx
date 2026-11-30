@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ChevronDown } from 'lucide-react';
 import { Button } from '../../ui/Button';
 import styles from './HistoryExportMenu.module.css';
 
@@ -9,6 +10,8 @@ export type HistoryExportMenuProps = {
   segmentLabel?: string;
   onExportAll: () => void;
   onExportSegment?: () => void;
+  onExportReport?: () => void;
+  onExportPdf?: () => void;
 };
 
 export function HistoryExportMenu({
@@ -18,6 +21,8 @@ export function HistoryExportMenu({
   segmentLabel = '导出当前切片',
   onExportAll,
   onExportSegment,
+  onExportReport,
+  onExportPdf,
 }: HistoryExportMenuProps) {
   const [isOpen, setIsOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
@@ -35,7 +40,6 @@ export function HistoryExportMenu({
 
   useEffect(() => {
     if (isOpen) {
-      // Focus first item when opened
       itemsRef.current[0]?.focus();
     }
   }, [isOpen]);
@@ -83,6 +87,8 @@ export function HistoryExportMenu({
     };
   }, [isOpen]);
 
+  let itemIdx = 0;
+
   return (
     <div className={styles.menuWrapper} onKeyDown={handleKeyDown}>
       <Button
@@ -95,7 +101,8 @@ export function HistoryExportMenu({
         onClick={handleTriggerClick}
         title="导出录像会话或切片"
       >
-        {isExporting ? '正在导出…' : '导出 ▾'}
+        <span>{isExporting ? '正在导出…' : '导出'}</span>
+        <ChevronDown size={13} aria-hidden="true" />
       </Button>
 
       {isOpen ? (
@@ -106,7 +113,7 @@ export function HistoryExportMenu({
           className={styles.menuDropdown}
         >
           <button
-            ref={(el) => { itemsRef.current[0] = el; }}
+            ref={(el) => { itemsRef.current[itemIdx++] = el; }}
             type="button"
             role="menuitem"
             className={styles.menuItem}
@@ -120,7 +127,7 @@ export function HistoryExportMenu({
 
           {hasSegment && onExportSegment ? (
             <button
-              ref={(el) => { itemsRef.current[1] = el; }}
+              ref={(el) => { itemsRef.current[itemIdx++] = el; }}
               type="button"
               role="menuitem"
               className={styles.menuItem}
@@ -130,6 +137,36 @@ export function HistoryExportMenu({
               }}
             >
               <span>{segmentLabel}</span>
+            </button>
+          ) : null}
+
+          {onExportReport ? (
+            <button
+              ref={(el) => { itemsRef.current[itemIdx++] = el; }}
+              type="button"
+              role="menuitem"
+              className={styles.menuItem}
+              onClick={() => {
+                closeMenu();
+                onExportReport();
+              }}
+            >
+              <span>导出离线 HTML 报告</span>
+            </button>
+          ) : null}
+
+          {onExportPdf ? (
+            <button
+              ref={(el) => { itemsRef.current[itemIdx++] = el; }}
+              type="button"
+              role="menuitem"
+              className={styles.menuItem}
+              onClick={() => {
+                closeMenu();
+                onExportPdf();
+              }}
+            >
+              <span>导出 PDF 报告</span>
             </button>
           ) : null}
         </div>

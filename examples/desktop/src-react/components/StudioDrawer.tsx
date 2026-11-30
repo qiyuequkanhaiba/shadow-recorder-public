@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import clsx from 'clsx';
+import { Flag, ListOrdered, Sliders, X } from 'lucide-react';
 
 import type {
   TestSessionTimelineEvent,
@@ -32,6 +33,8 @@ export type SemanticStepRow = {
   precisionLevel?: string;
   processName?: string;
   process_name?: string;
+  frameworkId?: string;
+  framework_id?: string;
   windowTitle?: string;
   window_title?: string;
   controlName?: string;
@@ -85,37 +88,38 @@ export type StudioDrawerProps = {
   operations?: TestSessionOperationRecord[];
   mappingResult?: CoordinateMappingResult | null;
   timelineEvents: TestSessionTimelineEvent[];
+  onSelectStep?: (occurredAtMs: number, source: SemanticStepRow | TestSessionTimelineEvent) => void;
 };
 
-function getActionKindMeta(kind?: string): { icon: string; label: string } {
+function getActionKindMeta(kind?: string): { kind: string; label: string } {
   const k = (kind ?? '').toLowerCase();
-  if (k.includes('double')) return { icon: '✌️', label: '双击' };
-  if (k.includes('right')) return { icon: '👉', label: '右键' };
-  if (k.includes('scroll')) return { icon: '📜', label: '滚动' };
-  if (k.includes('type') || k.includes('input') || k.includes('key')) return { icon: '⌨️', label: '输入' };
-  if (k.includes('switch') || k.includes('window')) return { icon: '🔄', label: '切窗' };
-  if (k.includes('toggle') || k.includes('select') || k.includes('check')) return { icon: '🔘', label: '选择' };
-  if (k.includes('shortcut')) return { icon: '⚡', label: '快捷键' };
-  if (k.includes('click')) return { icon: '👆', label: '单击' };
-  return { icon: '⚡', label: '操作' };
+  if (k.includes('double')) return { kind: k, label: '双击' };
+  if (k.includes('right')) return { kind: k, label: '右键' };
+  if (k.includes('scroll')) return { kind: k, label: '滚动' };
+  if (k.includes('type') || k.includes('input') || k.includes('key')) return { kind: k, label: '输入' };
+  if (k.includes('switch') || k.includes('window')) return { kind: k, label: '切窗' };
+  if (k.includes('toggle') || k.includes('select') || k.includes('check')) return { kind: k, label: '选择' };
+  if (k.includes('shortcut')) return { kind: k, label: '快捷键' };
+  if (k.includes('click')) return { kind: k, label: '单击' };
+  return { kind: k, label: '操作' };
 }
 
-function getOutcomeChip(status?: string): { label: string; tone: 'success' | 'warning' | 'muted' | 'danger' | 'info' } {
+function getOutcomeChip(status?: string): { status: string; label: string; tone: 'success' | 'warning' | 'muted' | 'danger' | 'info' } {
   switch (status) {
     case 'confirmed':
-      return { label: '✓ 已确认', tone: 'success' };
+      return { status, label: '已确认', tone: 'success' };
     case 'candidate':
-      return { label: '⚠️ 候选', tone: 'warning' };
+      return { status, label: '候选', tone: 'warning' };
     case 'ambiguous':
-      return { label: '❓ 待确认', tone: 'warning' };
+      return { status, label: '待确认', tone: 'warning' };
     case 'incomplete':
-      return { label: '⏳ 未完成', tone: 'muted' };
+      return { status, label: '未完成', tone: 'muted' };
     case 'observerDegraded':
-      return { label: '⚡ 降级', tone: 'danger' };
+      return { status, label: '降级', tone: 'danger' };
     case 'legacyUnknown':
-      return { label: 'ℹ️ 旧记录', tone: 'info' };
+      return { status, label: '旧记录', tone: 'info' };
     default:
-      return { label: status || '未定', tone: 'muted' };
+      return { status: status || 'unknown', label: status || '未定', tone: 'muted' };
   }
 }
 
@@ -145,6 +149,7 @@ export function StudioDrawer({
   operations = [],
   mappingResult,
   timelineEvents,
+  onSelectStep,
 }: StudioDrawerProps) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -180,12 +185,13 @@ export function StudioDrawer({
   const matchedStep = semanticSteps.find((s) => {
     if (!selectedItem) return false;
     return s.stepId === selectedItem.event.eventId
-      || (Array.isArray(s.sourceEventIds) && s.sourceEventIds.includes(selectedItem.event.eventId));
+      || (Array.isArray(s.sourceEventIds) && s.sourceEventIds.includes(selectedItem.event.eventId))
+      || (Array.isArray(s.source_event_ids) && s.source_event_ids.includes(selectedItem.event.eventId));
   });
 
   const controlName = matchedStep?.controlName || matchedStep?.control_name || '未采集';
   const controlType = matchedStep?.controlType || matchedStep?.control_type || '';
-  const frameworkId = matchedStep?.processName || matchedStep?.process_name || '';
+  const frameworkId = matchedStep?.frameworkId || matchedStep?.framework_id || '';
   const processName = matchedStep?.processName || matchedStep?.process_name || selectedItem?.event.processName || '未采集';
   const automationId = matchedStep?.automationId || matchedStep?.automation_id || '未采集';
   const className = matchedStep?.className || matchedStep?.class_name || '未采集';
@@ -211,7 +217,7 @@ export function StudioDrawer({
             aria-label="关闭抽屉"
             title="关闭抽屉"
           >
-            ✕
+            <X size={15} aria-hidden="true" />
           </button>
         </div>
 
@@ -223,7 +229,8 @@ export function StudioDrawer({
             className={clsx(styles.tabBtn, activeTab === 'defect' && styles.tabBtnActive)}
             onClick={() => onTabChange('defect')}
           >
-            🚩 缺陷与事件
+            <Flag size={13} aria-hidden="true" />
+            <span>缺陷与事件</span>
           </button>
           <button
             type="button"
@@ -232,7 +239,8 @@ export function StudioDrawer({
             className={clsx(styles.tabBtn, activeTab === 'control' && styles.tabBtnActive)}
             onClick={() => onTabChange('control')}
           >
-            🔘 控件属性
+            <Sliders size={13} aria-hidden="true" />
+            <span>控件属性</span>
           </button>
           <button
             type="button"
@@ -241,7 +249,8 @@ export function StudioDrawer({
             className={clsx(styles.tabBtn, activeTab === 'steps' && styles.tabBtnActive)}
             onClick={() => onTabChange('steps')}
           >
-            📑 步骤列表
+            <ListOrdered size={13} aria-hidden="true" />
+            <span>步骤列表</span>
           </button>
         </div>
       </div>
@@ -294,6 +303,7 @@ export function StudioDrawer({
             getActionKindMeta={getActionKindMeta}
             getOutcomeChip={getOutcomeChip}
             getPrecisionBadge={getPrecisionBadge}
+            onSelectStep={onSelectStep}
           />
         ) : null}
       </div>

@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
+import type {
+  MouseEvent as ReactMouseEvent,
+  PointerEvent as ReactPointerEvent,
+  WheelEvent as ReactWheelEvent,
+} from 'react';
 import clsx from 'clsx';
+import { Flag, MousePointerClick, Video } from 'lucide-react';
 
 import type {
   TestSessionPlaybackFocus,
@@ -77,7 +82,12 @@ export function StudioTimelineDock(props: StudioTimelineDockProps) {
   const [zoom, setZoom] = useState(1);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const playableCanvasRef = useRef<HTMLDivElement | null>(null);
+  const playheadRef = useRef<HTMLDivElement | null>(null);
+  const pendingPlayheadMsRef = useRef(globalPlaybackMs);
+  const prevPlayheadMsRef = useRef(globalPlaybackMs);
+  const playheadRafRef = useRef<number | null>(null);
   const [containerClientWidth, setContainerClientWidth] = useState(800);
+  const [hoverTime, setHoverTime] = useState<{ timeMs: number; pct: number } | null>(null);
 
   // Measure actual container width to avoid hardcoded 800px
   useEffect(() => {
@@ -112,11 +122,44 @@ export function StudioTimelineDock(props: StudioTimelineDockProps) {
     postWindowSeconds,
   });
 
-  // Playhead position in percentage across the playable time scale
-  const playheadPct = totalDurationMs > 0
-    ? clampNumber((globalPlaybackMs / totalDurationMs) * 100, 0, 100)
-    : 0;
+  // The React tree remains stable during playback: requestAnimationFrame changes only the
+  // compositor transform. The offset must be pixels: a percentage transform is relative to
+  // the 2px playhead itself, rather than to the timeline track.
+  useEffect(() => {
+    pendingPlayheadMsRef.current = globalPlaybackMs;
+    const rafId = window.requestAnimationFrame(() => {
+      if (playheadRafRef.current === rafId) {
+        playheadRafRef.current = null;
+      }
+      const playhead = playheadRef.current;
+      if (!playhead) return;
+      const progress = totalDurationMs > 0
+        ? clampNumber(pendingPlayheadMsRef.current / totalDurationMs, 0, 1)
+        : 0;
+      const offsetPx = progress * trackPixelWidth;
+      playhead.style.transform = `translate3d(${offsetPx}px, 0, 0) translateX(-50%)`;
 
+      const scroller = scrollContainerRef.current;
+      if (scroller && zoom > 1 && prevPlayheadMsRef.current !== pendingPlayheadMsRef.current) {
+        const viewLeft = scroller.scrollLeft;
+        const viewWidth = scroller.clientWidth;
+        if (offsetPx < viewLeft + 16 || offsetPx > viewLeft + viewWidth - 24) {
+          scroller.scrollLeft = Math.max(0, offsetPx - viewWidth * 0.35);
+        }
+      }
+      prevPlayheadMsRef.current = pendingPlayheadMsRef.current;
+    });
+    playheadRafRef.current = rafId;
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      if (playheadRafRef.current === rafId) {
+        playheadRafRef.current = null;
+      }
+    };
+  }, [globalPlaybackMs, totalDurationMs, trackPixelWidth, zoom]);
+
+  const isLiveWriting = isRecording && !isPaused;
   const isMarqueeDraggingRef = useRef(false);
   const marqueeStartMsRef = useRef<number | null>(null);
   const marqueeStartXRef = useRef<number | null>(null);
@@ -139,6 +182,13 @@ export function StudioTimelineDock(props: StudioTimelineDockProps) {
   }, [isPaused, isRecording, onNotice, totalDurationMs]);
 
   const handleTrackPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (playableCanvasRef.current && totalDurationMs > 0) {
+      const hoverMs = clientXToPlaybackMs(playableCanvasRef.current, event.clientX, totalDurationMs);
+      setHoverTime({
+        timeMs: hoverMs,
+        pct: clampNumber((hoverMs / totalDurationMs) * 100, 0, 100),
+      });
+    }
     if (marqueeStartMsRef.current === null || marqueeStartXRef.current === null || !playableCanvasRef.current || totalDurationMs <= 0) {
       return;
     }
@@ -153,6 +203,20 @@ export function StudioTimelineDock(props: StudioTimelineDockProps) {
       onSelectionChange?.({ inPlaybackMs: inMs, outPlaybackMs: outMs });
     }
   }, [onSelectionChange, totalDurationMs]);
+
+  const handleTrackWheel = useCallback((event: ReactWheelEvent<HTMLDivElement>) => {
+    const scroller = scrollContainerRef.current;
+    if (!scroller) return;
+    if (event.ctrlKey || event.metaKey) {
+      event.preventDefault();
+      const step = event.deltaY < 0 ? 0.2 : -0.2;
+      setZoom((prev) => clampNumber(Number((prev + step).toFixed(1)), 1, 4));
+      return;
+    }
+    if (event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) {
+      scroller.scrollLeft += event.deltaX || event.deltaY;
+    }
+  }, []);
 
   const handleTrackPointerUp = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     try {
@@ -252,18 +316,21 @@ export function StudioTimelineDock(props: StudioTimelineDockProps) {
             <span>标尺</span>
           </div>
           <div className={styles.headCell}>
-            <span>📹 视频切片</span>
+            <Video size={13} aria-hidden="true" />
+            <span>视频切片</span>
           </div>
           <div className={styles.headCell}>
-            <span>👆 用户操作</span>
+            <MousePointerClick size={13} aria-hidden="true" />
+            <span>用户操作</span>
           </div>
           <div className={styles.headCell}>
-            <span>🚩 缺陷窗口</span>
+            <Flag size={13} aria-hidden="true" />
+            <span>缺陷窗口</span>
           </div>
         </div>
 
         {/* Right Scrollable Timeline Content Area */}
-        <div className={styles.scrollContainer} ref={scrollContainerRef}>
+        <div className={styles.scrollContainer} ref={scrollContainerRef} onWheel={handleTrackWheel}>
           <div
             className={styles.contentTrack}
             style={{ width: isWritingActive ? `${trackPixelWidth + 60}px` : `${trackPixelWidth}px` }}
@@ -271,6 +338,7 @@ export function StudioTimelineDock(props: StudioTimelineDockProps) {
             onPointerMove={handleTrackPointerMove}
             onPointerUp={handleTrackPointerUp}
             onPointerCancel={handleTrackPointerCancel}
+            onPointerLeave={() => setHoverTime(null)}
           >
             {/* The 0%–100% Playable Time Canvas */}
             <div
@@ -278,6 +346,11 @@ export function StudioTimelineDock(props: StudioTimelineDockProps) {
               ref={playableCanvasRef}
               style={{ width: `${trackPixelWidth}px` }}
             >
+              {hoverTime && totalDurationMs > 0 ? (
+                <div className={styles.hoverTooltip} style={{ left: `${hoverTime.pct}%` }}>
+                  {formatClock(hoverTime.timeMs)}
+                </div>
+              ) : null}
               {selection && totalDurationMs > 0 ? (
                 <TimelineSelectionOverlay
                   selection={selection}
@@ -292,8 +365,8 @@ export function StudioTimelineDock(props: StudioTimelineDockProps) {
               {/* Playhead Vertical Needle (Spans all tracks within 0%–100%) */}
               {totalDurationMs > 0 ? (
                 <div
+                  ref={playheadRef}
                   className={styles.playhead}
-                  style={{ left: `${playheadPct}%` }}
                   aria-hidden="true"
                 >
                   <div className={styles.playheadCap} />
@@ -338,6 +411,10 @@ export function StudioTimelineDock(props: StudioTimelineDockProps) {
                       onDoubleClick={(e) => {
                         e.stopPropagation();
                         e.preventDefault();
+                        if (isLiveWriting) {
+                          onNotice?.('录制进行中，请暂停或停止后再选择导出片段');
+                          return;
+                        }
                         onSelectionChange?.({
                           inPlaybackMs: segment.accumulatedStartMs,
                           outPlaybackMs: segment.accumulatedEndMs,
@@ -416,7 +493,7 @@ export function StudioTimelineDock(props: StudioTimelineDockProps) {
                       title={`缺陷窗口 (${Math.round(item.durationMs / 1000)}s) · 点击定位`}
                       onClick={(e) => handleDefectClick(item, e)}
                     >
-                      <span aria-hidden="true">🚩</span>
+                      <Flag size={11} aria-hidden="true" />
                       {isWideEnough ? (
                         <span className={styles.defectSeconds}>
                           {Math.round(item.durationMs / 1000)}s

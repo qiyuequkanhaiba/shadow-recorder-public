@@ -18,6 +18,8 @@ export function shouldHideScreenshotUiFromCapture(
 export type ScreenshotShortcutConfig = {
   shortcutStartRecording?: string;
   shortcutStopRecording?: string;
+  shortcutPauseRecording?: string;
+  shortcutMarkDefect?: string;
   shortcutCaptureArea?: string;
   shortcutCaptureMonitor?: string;
   shortcutCaptureWindow?: string;
@@ -118,7 +120,12 @@ export function canAssignScreenshotShortcut(
     .filter((item) => item !== kind)
     .map((item) => resolved[item])
     .filter((item): item is string => Boolean(item));
-  const reserved = [config.shortcutStartRecording, config.shortcutStopRecording]
+  const reserved = [
+    config.shortcutStartRecording,
+    config.shortcutStopRecording,
+    config.shortcutPauseRecording,
+    config.shortcutMarkDefect,
+  ]
     .map((value) => value?.trim())
     .filter((value): value is string => Boolean(value));
   return ![...reserved, ...taken].includes(accelerator);
@@ -128,7 +135,12 @@ export function resolveScreenshotShortcuts(
   config: ScreenshotShortcutConfig,
 ): ResolvedScreenshotShortcuts {
   const reserved = new Set(
-    [config.shortcutStartRecording, config.shortcutStopRecording]
+    [
+      config.shortcutStartRecording,
+      config.shortcutStopRecording,
+      config.shortcutPauseRecording,
+      config.shortcutMarkDefect,
+    ]
       .map((value) => value?.trim())
       .filter((value): value is string => Boolean(value)),
   );
@@ -559,4 +571,41 @@ export function parseSelectionRect(value: unknown): ScreenshotRect | null {
     return null;
   }
   return { x, y, width, height };
+}
+
+export type ScreenshotPrivacyRegionInput = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  enabled?: boolean;
+  displayId?: string;
+};
+
+/**
+ * Normalize configured privacy mask regions for native screenshot capture.
+ * Preserves signed negative secondary-display coordinates and skips disabled rules.
+ */
+export function buildScreenshotPrivacyPayload(config?: {
+  privacyEnabled?: boolean;
+  maskRegions?: ScreenshotPrivacyRegionInput[];
+}): {
+  privacyEnabled: boolean;
+  masks: Array<{ x: number; y: number; width: number; height: number; enabled: boolean; displayId?: string }>;
+} {
+  const masks = (config?.maskRegions ?? [])
+    .filter((region) => region.enabled !== false)
+    .map((region) => ({
+      x: Math.round(region.x),
+      y: Math.round(region.y),
+      width: Math.max(0, Math.round(region.width)),
+      height: Math.max(0, Math.round(region.height)),
+      enabled: true,
+      ...(region.displayId?.trim() ? { displayId: region.displayId.trim() } : {}),
+    }))
+    .filter((region) => region.width > 0 && region.height > 0);
+  return {
+    privacyEnabled: Boolean(config?.privacyEnabled),
+    masks,
+  };
 }

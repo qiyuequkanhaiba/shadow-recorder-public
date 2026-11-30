@@ -33,6 +33,11 @@ function sanitizeNonNegativeInteger(value: unknown): number {
   return Number.isFinite(parsed) && parsed > 0 ? Math.trunc(parsed) : 0;
 }
 
+function sanitizeSignedInteger(value: unknown): number {
+  const parsed = typeof value === 'number' ? value : Number.parseInt(String(value ?? ''), 10);
+  return Number.isFinite(parsed) ? Math.trunc(parsed) : 0;
+}
+
 function sanitizeByteThreshold(value: unknown): number | undefined {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
     return undefined;
@@ -40,19 +45,34 @@ function sanitizeByteThreshold(value: unknown): number | undefined {
   return Math.round(value);
 }
 
-function sanitizeMaskRegions(value: unknown): ReqCaseShadowRecorderConfig['maskRegions'] | undefined {
+export function sanitizeMaskRegions(value: unknown): ReqCaseShadowRecorderConfig['maskRegions'] | undefined {
   if (!Array.isArray(value)) {
     return undefined;
   }
   return value
     .filter((item): item is Record<string, unknown> => !!item && typeof item === 'object')
-    .map((item) => ({
-      x: sanitizeNonNegativeInteger(item.x),
-      y: sanitizeNonNegativeInteger(item.y),
-      width: sanitizeNonNegativeInteger(item.width),
-      height: sanitizeNonNegativeInteger(item.height),
-      label: typeof item.label === 'string' ? item.label.trim() : '',
-    }))
+    .map((item) => {
+      const displayId = typeof item.displayId === 'string' ? item.displayId.trim() : '';
+      const coordinateSpace: 'virtual_desktop' | 'display_local' | undefined =
+        item.coordinateSpace === 'display_local' || item.coordinateSpace === 'virtual_desktop'
+          ? item.coordinateSpace
+          : undefined;
+      const dpiScale =
+        typeof item.dpiScale === 'number' && Number.isFinite(item.dpiScale) && item.dpiScale > 0
+          ? item.dpiScale
+          : undefined;
+      return {
+        x: sanitizeSignedInteger(item.x),
+        y: sanitizeSignedInteger(item.y),
+        width: sanitizeNonNegativeInteger(item.width),
+        height: sanitizeNonNegativeInteger(item.height),
+        label: typeof item.label === 'string' ? item.label.trim() : '',
+        enabled: item.enabled !== false,
+        ...(displayId ? { displayId } : {}),
+        ...(coordinateSpace ? { coordinateSpace } : {}),
+        ...(dpiScale !== undefined ? { dpiScale } : {}),
+      };
+    })
     .filter((region) => region.width > 0 && region.height > 0);
 }
 
@@ -210,6 +230,25 @@ function sanitizeRecorderConfig(input: ReqCaseShadowRecorderConfig): ReqCaseShad
     delete output.hideScreenshotUiFromCapture;
   }
 
+  const rawAudioAck = typeof input.audioPrivacyAcknowledgedAt === 'string'
+    ? input.audioPrivacyAcknowledgedAt.trim()
+    : '';
+  if (rawAudioAck) {
+    output.audioPrivacyAcknowledgedAt = rawAudioAck;
+  } else {
+    delete output.audioPrivacyAcknowledgedAt;
+  }
+
+  const audioCaptureEnabled = Boolean(rawAudioAck) && input.audioCaptureEnabled === true;
+  output.audioCaptureEnabled = audioCaptureEnabled;
+  output.systemAudioEnabled = audioCaptureEnabled && input.systemAudioEnabled === true;
+  output.microphoneCaptureEnabled = audioCaptureEnabled && input.microphoneCaptureEnabled === true;
+  if (typeof input.microphoneDeviceName === 'string' && input.microphoneDeviceName.trim()) {
+    output.microphoneDeviceName = input.microphoneDeviceName.trim();
+  } else {
+    delete output.microphoneDeviceName;
+  }
+
   const minFreeBytesToStart = sanitizeByteThreshold(input.minFreeBytesToStart);
   if (minFreeBytesToStart !== undefined) {
     output.minFreeBytesToStart = minFreeBytesToStart;
@@ -252,6 +291,27 @@ function sanitizeRecorderConfig(input: ReqCaseShadowRecorderConfig): ReqCaseShad
     output.historyRetentionMaxSegments = Math.max(10, Math.min(2000, Math.trunc(input.historyRetentionMaxSegments)));
   } else {
     delete output.historyRetentionMaxSegments;
+  }
+
+  for (const shortcutKey of [
+    'shortcutStartRecording',
+    'shortcutStopRecording',
+    'shortcutPauseRecording',
+    'shortcutMarkDefect',
+    'shortcutCaptureArea',
+    'shortcutCaptureMonitor',
+    'shortcutCaptureWindow',
+    'shortcutCapturePin',
+  ] as const) {
+    const raw = input[shortcutKey];
+    if (typeof raw === 'string') {
+      const trimmed = raw.trim();
+      if (trimmed) {
+        output[shortcutKey] = trimmed;
+      } else {
+        delete output[shortcutKey];
+      }
+    }
   }
 
   return output;

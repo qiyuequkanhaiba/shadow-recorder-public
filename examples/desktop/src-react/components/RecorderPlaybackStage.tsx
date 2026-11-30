@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ChangeEvent } from 'react';
+import type { ChangeEvent, SyntheticEvent } from 'react';
 
 import type {
   RecorderConfigPayload,
@@ -94,6 +94,9 @@ export function RecorderPlaybackStage(props: RecorderPlaybackStageProps) {
   const [timelineSelection, setTimelineSelection] = useState<TimelineExportSelection | null>(null);
   const [isLoopingSelection, setIsLoopingSelection] = useState(false);
   const [selectedItem, setSelectedItem] = useState<SelectedTimelineItem | null>(null);
+  // Video dimensions are populated after metadata is loaded. Keep them in React
+  // state so coordinate mapping is recomputed instead of retaining 0×0 values.
+  const [videoNaturalSize, setVideoNaturalSize] = useState({ width: 0, height: 0 });
 
   const currentSessionId = props.activeSession?.sessionId || props.playbackSession?.sessionId || null;
   const isInitialLoading = useInitialLoadingGate(currentSessionId, props.loading, props.recentSegments.length);
@@ -262,7 +265,7 @@ export function RecorderPlaybackStage(props: RecorderPlaybackStageProps) {
             Math.max(segment.durationMs ?? 0, 0),
           )
         : Date.now();
-    const api = (window as any).reqcaseShadowRecorder;
+    const api = window.reqcaseShadowRecorder;
     const note = segment ? '回放位置瞬时打标' : '录制位置瞬时打标';
 
     quickDefectPendingRef.current = true;
@@ -344,6 +347,16 @@ export function RecorderPlaybackStage(props: RecorderPlaybackStageProps) {
     setDrawerOpen(true);
   }, []);
 
+  const handleVideoLoadedMetadata = useCallback((event: SyntheticEvent<HTMLVideoElement>) => {
+    playback.videoHandlers.onLoadedMetadata(event);
+    const { videoWidth, videoHeight } = event.currentTarget;
+    setVideoNaturalSize((current) =>
+      current.width === videoWidth && current.height === videoHeight
+        ? current
+        : { width: videoWidth, height: videoHeight },
+    );
+  }, [playback.videoHandlers]);
+
   const coordinateMappingResult = useMemo<CoordinateMappingResult | null>(() => {
     return computeCoordinateMapping({
       isRecording: props.isRecording,
@@ -355,7 +368,7 @@ export function RecorderPlaybackStage(props: RecorderPlaybackStageProps) {
       videoElement: videoRef.current,
       frameDimensions,
     });
-  }, [frameDimensions, operations, props.isPaused, props.isRecording, selectedItem, selectedStream, semanticSteps, videoRef]);
+  }, [frameDimensions, operations, props.isPaused, props.isRecording, selectedItem, selectedStream, semanticSteps, videoNaturalSize, videoRef]);
 
   return (
     <section data-ui-scope="workbench" className={styles.stage}>
@@ -402,7 +415,10 @@ export function RecorderPlaybackStage(props: RecorderPlaybackStageProps) {
               if (isFullscreen) revealControls();
             }}
             onVideoDoubleClick={() => void enterOrExitFullscreen()}
-            videoHandlers={playback.videoHandlers}
+            videoHandlers={{
+              ...playback.videoHandlers,
+              onLoadedMetadata: handleVideoLoadedMetadata,
+            }}
           />
 
           <WorkbenchTransportDock
@@ -454,6 +470,42 @@ export function RecorderPlaybackStage(props: RecorderPlaybackStageProps) {
           operations={operations}
           mappingResult={coordinateMappingResult}
           timelineEvents={props.timelineEvents ?? []}
+          onSelectStep={(occurredAtMs, source) => {
+            if (blockWhileLiveWriting()) return;
+            const matchedSeg = continuousSegments.find(
+              (seg) => occurredAtMs >= seg.startedAtMs && occurredAtMs <= seg.endedAtMs,
+            );
+            const targetPlaybackMs = matchedSeg
+              ? matchedSeg.accumulatedStartMs + clampNumber(occurredAtMs - matchedSeg.startedAtMs, 0, Math.max(matchedSeg.durationMs, 0))
+              : 0;
+            if (matchedSeg) {
+              seekToPlaybackTime(targetPlaybackMs);
+            }
+            const sourceEvent: TestSessionTimelineEvent = 'eventId' in source
+              ? source
+              : {
+                  schemaVersion: 1,
+                  kind: 'reqcase.test-session-event',
+                  eventId: source.stepId,
+                  sessionId: currentSessionId || '',
+                  eventType: 'step_captured',
+                  logCategory: 'operation',
+                  occurredAtMs: source.startedAtMs,
+                  title: source.title,
+                  windowTitle: source.windowTitle,
+                  processName: source.processName,
+                  displayId: source.displayId,
+                  x: source.x,
+                  y: source.y,
+                };
+            setSelectedItem({ type: 'action', event: sourceEvent, playbackMs: targetPlaybackMs });
+            props.onPlaybackFocusChange?.({
+              eventId: sourceEvent.eventId,
+              sessionId: currentSessionId || '',
+              occurredAtMs,
+              displayId: sourceEvent.displayId,
+            });
+          }}
         />
       </div>
 

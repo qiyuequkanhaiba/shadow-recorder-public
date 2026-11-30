@@ -19,17 +19,52 @@ export type ShortcutsSettingsSectionProps = {
   error?: string;
 };
 
+function conflictsWithScreenshotShortcut(accelerator: string, config: RecorderConfigPayload): boolean {
+  return (Object.keys(DEFAULT_SCREENSHOT_SHORTCUTS) as Array<keyof typeof DEFAULT_SCREENSHOT_SHORTCUTS>)
+    .some((kind) => {
+      const configKey = `shortcutCapture${kind[0].toUpperCase()}${kind.slice(1)}` as const;
+      const configured = config[configKey];
+      const resolved =
+        typeof configured === 'string'
+          ? configured.trim()
+          : DEFAULT_SCREENSHOT_SHORTCUTS[kind];
+      return resolved === accelerator;
+    });
+}
+
+function conflictsWithOtherShortcuts(
+  currentField: 'start' | 'stop' | 'pause' | 'markDefect',
+  accelerator: string,
+  config: RecorderConfigPayload,
+): boolean {
+  const recorderPeers: Array<{ kind: 'start' | 'stop' | 'pause' | 'markDefect'; value?: string }> = [
+    { kind: 'start', value: config.shortcutStartRecording },
+    { kind: 'stop', value: config.shortcutStopRecording },
+    { kind: 'pause', value: config.shortcutPauseRecording },
+    { kind: 'markDefect', value: config.shortcutMarkDefect },
+  ];
+  if (
+    recorderPeers.some(
+      (peer) => peer.kind !== currentField && (peer.value ?? '').trim() === accelerator,
+    )
+  ) {
+    return true;
+  }
+  return conflictsWithScreenshotShortcut(accelerator, config);
+}
+
 function ScreenshotShortcutField(props: {
   label: string;
   value: string | undefined;
   fallback: string;
+  offWhenUnset?: boolean;
   onChange: (value: string) => void;
   blocked: (accelerator: string) => boolean;
 }) {
   const [listening, setListening] = useState(false);
   const [rejected, setRejected] = useState(false);
   const shown =
-    props.value === ''
+    props.value === '' || (props.offWhenUnset === true && !props.value)
       ? '关闭'
       : formatScreenshotAccelerator(props.value ?? props.fallback);
 
@@ -81,6 +116,7 @@ export function ShortcutsSettingsSection(props: ShortcutsSettingsSectionProps) {
       createdAtMs: number;
       width: number;
       height: number;
+      thumbnailDataUrl?: string;
     }>
   >([]);
 
@@ -103,28 +139,66 @@ export function ShortcutsSettingsSection(props: ShortcutsSettingsSectionProps) {
 
       <div className={styles.section}>
         <div className={styles.fieldGrid}>
-          <Field
+          <ScreenshotShortcutField
             label={t('config.shortcutStart')}
-            type="text"
-            placeholder="e.g. CommandOrControl+Shift+R"
-            value={props.config.shortcutStartRecording ?? ''}
-            onChange={(event) =>
+            value={props.config.shortcutStartRecording}
+            fallback=""
+            offWhenUnset
+            blocked={(accelerator) =>
+              conflictsWithOtherShortcuts('start', accelerator, props.config)
+            }
+            onChange={(value) =>
               props.setConfig((current) => ({
                 ...current,
-                shortcutStartRecording: event.target.value || undefined,
+                shortcutStartRecording: value || undefined,
               }))
             }
           />
 
-          <Field
+          <ScreenshotShortcutField
             label={t('config.shortcutStop')}
-            type="text"
-            placeholder="e.g. CommandOrControl+Shift+S"
-            value={props.config.shortcutStopRecording ?? ''}
-            onChange={(event) =>
+            value={props.config.shortcutStopRecording}
+            fallback=""
+            offWhenUnset
+            blocked={(accelerator) =>
+              conflictsWithOtherShortcuts('stop', accelerator, props.config)
+            }
+            onChange={(value) =>
               props.setConfig((current) => ({
                 ...current,
-                shortcutStopRecording: event.target.value || undefined,
+                shortcutStopRecording: value || undefined,
+              }))
+            }
+          />
+
+          <ScreenshotShortcutField
+            label={t('config.shortcutPause')}
+            value={props.config.shortcutPauseRecording}
+            fallback=""
+            offWhenUnset
+            blocked={(accelerator) =>
+              conflictsWithOtherShortcuts('pause', accelerator, props.config)
+            }
+            onChange={(value) =>
+              props.setConfig((current) => ({
+                ...current,
+                shortcutPauseRecording: value || undefined,
+              }))
+            }
+          />
+
+          <ScreenshotShortcutField
+            label={t('config.shortcutMarkDefect')}
+            value={props.config.shortcutMarkDefect}
+            fallback=""
+            offWhenUnset
+            blocked={(accelerator) =>
+              conflictsWithOtherShortcuts('markDefect', accelerator, props.config)
+            }
+            onChange={(value) =>
+              props.setConfig((current) => ({
+                ...current,
+                shortcutMarkDefect: value || undefined,
               }))
             }
           />
@@ -267,7 +341,10 @@ export function ShortcutsSettingsSection(props: ShortcutsSettingsSectionProps) {
                       void window.reqcaseShadowRecorder.pinScreenshotHistory?.(item.id);
                     }}
                   >
-                    贴上 {item.width}×{item.height}
+                    {item.thumbnailDataUrl ? (
+                      <img src={item.thumbnailDataUrl} alt="" className={styles.historyThumb} />
+                    ) : null}
+                    <span>贴上 {item.width}×{item.height}</span>
                   </Button>
                 </li>
               ))}

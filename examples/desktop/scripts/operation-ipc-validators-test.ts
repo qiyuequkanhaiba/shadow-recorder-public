@@ -8,6 +8,9 @@ import {
   type TestSessionOperationRecord,
 } from '../types/operation-contracts';
 import {
+  selectChronologicalSliceAroundTimestamp,
+} from '../src-electron/modules/reqcase-shadow-recorder/historical-session-reader';
+import {
   OperationDetailInputSchema,
   OperationListInputSchema,
   OperationRebuildInputSchema,
@@ -118,6 +121,22 @@ function testOperationRecordContract(): void {
   assert.equal(sample.transitions[0]?.after, '{"name":"Saved"}');
 }
 
+function testChronologicalTimeFocusSlice(): void {
+  const operations = [100, 200, 300, 400, 500].map((startedAtMs, index) => ({
+    operationId: `operation-${index + 1}`,
+    startedAtMs,
+    sequence: index + 1,
+  })) as TestSessionOperationRecord[];
+  const aroundMiddle = selectChronologicalSliceAroundTimestamp(operations, 310, 3);
+  assert.deepEqual(aroundMiddle.map((operation) => operation.operationId), [
+    'operation-2', 'operation-3', 'operation-4',
+  ]);
+  assert.deepEqual(
+    selectChronologicalSliceAroundTimestamp(operations, 490, 3).map((operation) => operation.operationId),
+    ['operation-3', 'operation-4', 'operation-5'],
+  );
+}
+
 function testListInput(): void {
   const defaults = parseOperationIpcInput(OperationListInputSchema, null, 'getTestSessionOperations');
   assert.deepEqual(defaults, { limit: 100 });
@@ -128,6 +147,15 @@ function testListInput(): void {
     'getTestSessionOperations',
   );
   assert.deepEqual(clamped, { sessionId: 'ts-1', cursor: 'operation-1', limit: 1000 });
+
+  const timeWindow = parseOperationIpcInput(
+    OperationListInputSchema,
+    { aroundTimestampMs: 1_710_000_000_000, windowStartMs: 1_709_999_000_000, windowEndMs: 1_710_001_000_000 },
+    'getTestSessionOperations',
+  );
+  assert.equal(timeWindow.aroundTimestampMs, 1_710_000_000_000);
+  assert.equal(timeWindow.windowStartMs, 1_709_999_000_000);
+  assert.equal(timeWindow.windowEndMs, 1_710_001_000_000);
 
   const minimum = parseOperationIpcInput(
     OperationListInputSchema,
@@ -142,6 +170,14 @@ function testListInput(): void {
 
   assertThrowsValidation('getTestSessionOperations', () => {
     parseOperationIpcInput(OperationListInputSchema, { limit: Number.POSITIVE_INFINITY }, 'getTestSessionOperations');
+  });
+
+  assertThrowsValidation('getTestSessionOperations', () => {
+    parseOperationIpcInput(
+      OperationListInputSchema,
+      { windowStartMs: 2, windowEndMs: 1 },
+      'getTestSessionOperations',
+    );
   });
 }
 
@@ -259,6 +295,7 @@ function testOperationIpcWiring(): void {
     join(__dirname, '../src-electron/modules/reqcase-shadow-recorder/ipc-channels.ts'),
     'utf8',
   );
+  assert.match(channelsSource, /getTestSessionCapabilities:/);
   assert.match(channelsSource, /getTestSessionOperations:/);
   assert.match(channelsSource, /getTestSessionOperation:/);
   assert.match(channelsSource, /rebuildTestSessionOperations:/);
@@ -268,6 +305,8 @@ function testOperationIpcWiring(): void {
     join(__dirname, '../src-electron/modules/reqcase-shadow-recorder/ipc.ts'),
     'utf8',
   );
+  assert.match(ipcSource, /getTestSessionCapabilities/);
+  assert.match(ipcSource, /service\.getSessionCapabilities/);
   assert.match(ipcSource, /OperationListInputSchema/);
   assert.match(ipcSource, /OperationDetailInputSchema/);
   assert.match(ipcSource, /OperationRebuildInputSchema/);
@@ -278,6 +317,7 @@ function testOperationIpcWiring(): void {
   assert.match(ipcSource, /service\.updateSessionOperation/);
 
   const preloadSource = readFileSync(join(__dirname, '../src-electron/preload.ts'), 'utf8');
+  assert.match(preloadSource, /getTestSessionCapabilities\?:/);
   assert.match(preloadSource, /getTestSessionOperations\?:/);
   assert.match(preloadSource, /getTestSessionOperation\?:/);
   assert.match(preloadSource, /rebuildTestSessionOperations\?:/);
@@ -287,6 +327,7 @@ function testOperationIpcWiring(): void {
 function run(): void {
   testKnownContractValues();
   testOperationRecordContract();
+  testChronologicalTimeFocusSlice();
   testListInput();
   testDetailInput();
   testRebuildInput();

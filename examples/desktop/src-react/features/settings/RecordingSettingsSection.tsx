@@ -14,7 +14,7 @@ import {
 } from '../../../src-electron/modules/reqcase-shadow-recorder/disk-space';
 import { t } from '../../lib/i18n';
 import type { VideoEncoderSummary } from '../../lib/video-encoder-summary';
-import { Badge, Field, SelectField } from '../../ui';
+import { Badge, NumericField, SelectField } from '../../ui';
 import styles from './SettingsSection.module.css';
 
 export type RecordingSettingsSectionProps = {
@@ -50,25 +50,22 @@ export function RecordingSettingsSection(props: RecordingSettingsSectionProps) {
 
       <div className={styles.section}>
         <div className={styles.fieldGrid}>
-          <Field
+          <NumericField
             label={t('config.recordingWindowSeconds')}
-            type="number"
             min={30}
             max={3600}
             unit="秒"
             value={resolveRecordingWindowSeconds(props.config.recordingWindowSeconds)}
-            onChange={(event) => {
-              const recordingWindowSeconds = resolveRecordingWindowSeconds(
-                Number(event.target.value),
-              );
+            onValueChange={(recordingWindowSeconds) => {
+              const wholeSeconds = Math.trunc(recordingWindowSeconds);
               props.setConfig((current) => ({
                 ...current,
-                recordingWindowSeconds,
+                recordingWindowSeconds: wholeSeconds,
                 segmentDurationSeconds: resolveSegmentDurationSeconds(
                   current.segmentDurationSeconds,
-                  recordingWindowSeconds,
+                  wholeSeconds,
                 ),
-                maxSteps: deriveInternalMaxSteps(recordingWindowSeconds),
+                maxSteps: deriveInternalMaxSteps(wholeSeconds),
               }));
             }}
           />
@@ -87,37 +84,29 @@ export function RecordingSettingsSection(props: RecordingSettingsSectionProps) {
             <option value="age">按时间保留</option>
           </SelectField>
 
-          <Field
+          <NumericField
             label="保留数值"
-            type="number"
             min={props.config.historyRetentionMode === 'age' ? 1 : 10}
             max={props.config.historyRetentionMode === 'age' ? 168 : 2000}
+            step={1}
             unit={props.config.historyRetentionMode === 'age' ? '小时' : '段'}
             value={
               props.config.historyRetentionMode === 'age'
                 ? (props.config.historyRetentionHours ?? 24)
                 : (props.config.historyRetentionMaxSegments ?? 200)
             }
-            onChange={(e) => {
-              const raw = Number(e.target.value);
+            onValueChange={(raw) => {
               props.setConfig((current) => {
                 if (current.historyRetentionMode === 'age') {
-                  const historyRetentionHours = Number.isFinite(raw)
-                    ? Math.max(1, Math.min(168, Math.trunc(raw)))
-                    : 24;
-                  return { ...current, historyRetentionHours };
+                  return { ...current, historyRetentionHours: Math.trunc(raw) };
                 }
-                const historyRetentionMaxSegments = Number.isFinite(raw)
-                  ? Math.max(10, Math.min(2000, Math.trunc(raw)))
-                  : 200;
-                return { ...current, historyRetentionMaxSegments };
+                return { ...current, historyRetentionMaxSegments: Math.trunc(raw) };
               });
             }}
           />
 
-          <Field
+          <NumericField
             label={t('config.segmentDurationSeconds')}
-            type="number"
             min={2}
             max={60}
             unit="秒"
@@ -125,26 +114,24 @@ export function RecordingSettingsSection(props: RecordingSettingsSectionProps) {
               props.config.segmentDurationSeconds,
               props.config.recordingWindowSeconds,
             )}
-            onChange={(event) =>
+            onValueChange={(segmentDurationSeconds) =>
               props.setConfig((current) => ({
                 ...current,
                 segmentDurationSeconds: resolveSegmentDurationSeconds(
-                  Number(event.target.value),
+                  segmentDurationSeconds,
                   current.recordingWindowSeconds,
                 ),
               }))
             }
           />
 
-          <Field
+          <NumericField
             label={t('config.minFreeGiBToStart')}
-            type="number"
             min={0}
             step={0.1}
             unit="GiB"
             value={bytesToGiB(props.config.minFreeBytesToStart ?? MIN_FREE_BYTES_TO_START)}
-            onChange={(event) => {
-              const gib = Number(event.target.value);
+            onValueChange={(gib) => {
               props.setConfig((current) => ({
                 ...current,
                 minFreeBytesToStart: giBToBytes(gib, MIN_FREE_BYTES_TO_START),
@@ -152,17 +139,15 @@ export function RecordingSettingsSection(props: RecordingSettingsSectionProps) {
             }}
           />
 
-          <Field
+          <NumericField
             label={t('config.minFreeGiBWhileRecording')}
-            type="number"
             min={0}
             step={0.1}
             unit="GiB"
             value={bytesToGiB(
               props.config.minFreeBytesWhileRecording ?? MIN_FREE_BYTES_WHILE_RECORDING,
             )}
-            onChange={(event) => {
-              const gib = Number(event.target.value);
+            onValueChange={(gib) => {
               props.setConfig((current) => ({
                 ...current,
                 minFreeBytesWhileRecording: giBToBytes(gib, MIN_FREE_BYTES_WHILE_RECORDING),
@@ -201,17 +186,16 @@ export function RecordingSettingsSection(props: RecordingSettingsSectionProps) {
             <option value="enabled">开启</option>
           </SelectField>
 
-          <Field
+          <NumericField
             label={t('config.debounce')}
-            type="number"
             min={20}
             max={2000}
             unit="ms"
             value={props.config.debounceMs ?? 90}
-            onChange={(event) =>
+            onValueChange={(debounceMs) =>
               props.setConfig((current) => ({
                 ...current,
-                debounceMs: Number(event.target.value),
+                debounceMs: Math.round(debounceMs),
               }))
             }
           />

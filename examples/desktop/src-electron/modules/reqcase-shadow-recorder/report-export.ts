@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
 import { exportTuningSnapshot } from './tuning-snapshot';
@@ -327,6 +327,21 @@ function resolveCaptureReuseText(
     return '未配置';
   }
   return config.captureReuseEnabled ? '已启用' : '已禁用';
+}
+
+export async function assertPrintableHtmlReport(htmlPath: string): Promise<void> {
+  if (path.extname(htmlPath).toLowerCase() !== '.html') {
+    throw new Error(`PDF export requires an HTML report, received: ${htmlPath}`);
+  }
+  let html: string;
+  try {
+    html = await readFile(htmlPath, 'utf-8');
+  } catch (error) {
+    throw new Error(`PDF export report HTML is unavailable: ${htmlPath}`, { cause: error });
+  }
+  if (!/<!doctype html|<html[\s>]/i.test(html)) {
+    throw new Error(`PDF export report is not valid HTML: ${htmlPath}`);
+  }
 }
 
 function escapeHtml(input: string): string {

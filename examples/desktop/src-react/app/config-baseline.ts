@@ -17,11 +17,13 @@ export function cloneConfig(config: RecorderConfigPayload): RecorderConfigPayloa
 function resolvePrimaryMaskRegion(config: RecorderConfigPayload): RecorderMaskRegionPayload {
   const [region] = Array.isArray(config.maskRegions) ? config.maskRegions : [];
   return {
-    x: Math.max(0, Math.trunc(region?.x ?? 0)),
-    y: Math.max(0, Math.trunc(region?.y ?? 0)),
+    x: Number.isFinite(region?.x) ? Math.trunc(region!.x) : 0,
+    y: Number.isFinite(region?.y) ? Math.trunc(region!.y) : 0,
     width: Math.max(0, Math.trunc(region?.width ?? 0)),
     height: Math.max(0, Math.trunc(region?.height ?? 0)),
     label: region?.label ?? '固定遮罩区域',
+    enabled: region?.enabled !== false,
+    ...(region?.displayId ? { displayId: region.displayId } : {}),
   };
 }
 

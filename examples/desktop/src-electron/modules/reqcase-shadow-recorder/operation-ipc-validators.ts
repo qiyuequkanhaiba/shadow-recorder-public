@@ -66,6 +66,18 @@ export const OperationListInputSchema = z.preprocess(
     sessionId: OperationSessionIdSchema,
     cursor: OperationCursorSchema,
     limit: OperationLimitSchema,
+    aroundTimestampMs: OperationTimestampSchema,
+    windowStartMs: OperationTimestampSchema,
+    windowEndMs: OperationTimestampSchema,
+  }).superRefine((value, context) => {
+    if (value.windowStartMs !== undefined && value.windowEndMs !== undefined
+      && value.windowStartMs > value.windowEndMs) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'windowStartMs must be less than or equal to windowEndMs',
+        path: ['windowStartMs'],
+      });
+    }
   }),
 ) satisfies z.ZodType<TestSessionOperationListInput>;
 

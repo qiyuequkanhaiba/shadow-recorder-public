@@ -10,5 +10,7 @@ export {
   type SelectFieldProps,
   type TextareaFieldProps,
 } from './Field';
+export { NumericField, type NumericFieldProps } from './NumericField';
+export { ConfirmDialog, type ConfirmDialogProps } from './ConfirmDialog';
 export { Panel, type PanelProps } from './Panel';
 export { EmptyState, type EmptyStateProps } from './EmptyState';

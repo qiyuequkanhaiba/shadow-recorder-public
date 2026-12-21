@@ -1,6 +1,6 @@
 {
   "name": "shadow-recorder-desktop-example",
-  "version": "0.1.24",
+  "version": "0.1.25",
   "private": true,
   "author": "ReqCase",
   "description": "Electron + React demo for shadow_recorder napi plugin",
@@ -24,6 +24,7 @@
     "test:recorder-bootstrap-bindings": "tsx scripts/recorder-bootstrap-bindings-test.ts",
     "test:recorder-bootstrap-loader": "tsx scripts/recorder-bootstrap-loader-test.ts",
     "test:ipc-validators": "tsx scripts/ipc-validators-test.ts",
+    "test:window-theme": "tsx scripts/window-theme-test.ts",
     "test:report-export": "tsx scripts/report-export-test.ts",
     "test:pdf-export-contract": "tsx scripts/pdf-export-contract-test.ts",
     "test:evidence-export": "tsx scripts/evidence-export-test.ts",

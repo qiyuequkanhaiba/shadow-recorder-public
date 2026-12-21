@@ -268,6 +268,7 @@ try {
   Invoke-NpmScript "test:recorder-bootstrap-bindings"
   Invoke-NpmScript "test:recorder-bootstrap-loader"
   Invoke-NpmScript "test:ipc-validators"
+  Invoke-NpmScript "test:window-theme"
   Invoke-NpmScript "test:report-export"
   Invoke-NpmScript "test:evidence-export"
   Invoke-NpmScript "test:concat-list"

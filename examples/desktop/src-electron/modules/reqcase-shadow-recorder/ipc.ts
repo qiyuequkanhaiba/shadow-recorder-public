@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, Notification as ElectronNotification } from 'electron';
 import { listAllowedDataUrls, listAllowedFileUrls } from '../../trusted-entries';
 import { isTrustedIpcSender } from '../../trusted-sender';
+import { parseUiThemeRequest, type UiThemeRequest } from '../../window-theme';
 import {
   beginAreaScreenshot,
   bindScreenshotRecordingState,
@@ -526,7 +527,7 @@ type RegisterReqCaseIpcOptions = {
   setFloatingToolbarCollapsed: (collapsed: boolean) => { collapsed: boolean };
   getFloatingToolbarState: () => { collapsed: boolean; theme: 'dark' | 'light' };
   isFloatingToolbarVisible: () => boolean;
-  setUiTheme: (theme: 'dark' | 'light') => { theme: 'dark' | 'light' };
+  setUiTheme: (request: UiThemeRequest) => { theme: 'dark' | 'light' };
   fitFloatingToolbarSize: (
     event: IpcMainInvokeEvent,
     request: FloatingToolbarFitRequest,
@@ -1388,10 +1389,11 @@ export function registerReqCaseShadowRecorderIpc(
   });
 
   handleTrusted(REQCASE_SHADOW_RECORDER_CHANNELS.setUiTheme, async (_event, rawInput: unknown) => {
-    if (rawInput !== 'dark' && rawInput !== 'light') {
-      throw new Error('Invalid setUiTheme payload: expected "dark" | "light"');
+    const request = parseUiThemeRequest(rawInput);
+    if (!request) {
+      throw new Error('Invalid setUiTheme payload: expected "dark" | "light" or { theme, mode }');
     }
-    return options.setUiTheme(rawInput);
+    return options.setUiTheme(request);
   });
 
   handleTrusted(REQCASE_SHADOW_RECORDER_CHANNELS.fitFloatingToolbarSize, async (event, rawInput: unknown) => {

@@ -40,6 +40,7 @@ import type {
   FloatingToolbarFitRequest,
   FloatingToolbarMoveRequest,
 } from './floating-toolbar-drag-protocol';
+import type { UiThemeRequest } from './window-theme';
 
 type ReqCaseShadowRecorderEvidenceExportRequest = {
   sessionId?: string;
@@ -277,7 +278,7 @@ export type ReqCaseShadowRecorderRendererApi = {
   showWindow: () => Promise<void>;
   setFloatingToolbarCollapsed: (collapsed: boolean) => Promise<{ collapsed: boolean }>;
   getFloatingToolbarState?: () => Promise<{ collapsed: boolean; theme?: 'dark' | 'light' }>;
-  setUiTheme?: (theme: 'dark' | 'light') => Promise<{ theme: 'dark' | 'light' }>;
+  setUiTheme?: (theme: 'dark' | 'light' | UiThemeRequest) => Promise<{ theme: 'dark' | 'light' }>;
   fitFloatingToolbarSize?: (size: FloatingToolbarFitRequest) => Promise<{ width: number; height: number }>;
   moveFloatingToolbar?: (pos: FloatingToolbarMoveRequest) => Promise<{ x: number; y: number }>;
   setFloatingToolbarDragging?: (command: FloatingToolbarDragCommand) => Promise<{
@@ -434,7 +435,8 @@ const api: ReqCaseShadowRecorderRendererApi = {
     ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.setFloatingToolbarCollapsed, collapsed),
   getFloatingToolbarState: () =>
     ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.getFloatingToolbarState),
-  setUiTheme: (theme: 'dark' | 'light') => ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.setUiTheme, theme),
+  setUiTheme: (theme: 'dark' | 'light' | UiThemeRequest) =>
+    ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.setUiTheme, theme),
   fitFloatingToolbarSize: (size: FloatingToolbarFitRequest) =>
     ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.fitFloatingToolbarSize, size),
   moveFloatingToolbar: (pos: FloatingToolbarMoveRequest) =>

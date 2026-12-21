@@ -10,6 +10,7 @@ import {
   ipcMain,
   Menu,
   nativeImage,
+  nativeTheme,
   Notification,
   protocol,
   screen,
@@ -49,6 +50,11 @@ import {
   type FloatingToolbarVisualState,
 } from './floating-toolbar-layout';
 import { protectFloatingToolbarSurface } from './native-binding';
+import {
+  mainWindowBackgroundFor,
+  nativeThemeSourceFor,
+  type UiThemeRequest,
+} from './window-theme';
 
 let mainWindow: BrowserWindow | null = null;
 let toolbarWindow: BrowserWindow | null = null;
@@ -66,6 +72,10 @@ const toolbarDisplayMetricsRefreshCoordinator = new FloatingToolbarDisplayMetric
 /** Last explicitly fitted size — never grow past this unless content state changes. */
 let toolbarFittedSize: { width: number; height: number } | null = null;
 let uiTheme: 'dark' | 'light' = 'dark';
+let uiThemeRequest: UiThemeRequest = { theme: 'dark', mode: 'dark' };
+// Stay on the OS theme until the renderer reports the saved choice. Forcing
+// dark here would make matchMedia lie, so "follow system" could not see a light OS.
+let nativeThemeSynced = false;
 let lastMainWindowBounds: Rectangle | null = null;
 let mainWindowShouldShow = false;
 const loadedMainWindows = new WeakSet<BrowserWindow>();
@@ -648,8 +658,38 @@ function reassertToolbarTransparentSurface(window: BrowserWindow): void {
   }
 }
 
-function setUiTheme(theme: 'dark' | 'light'): { theme: 'dark' | 'light' } {
-  uiTheme = theme === 'light' ? 'light' : 'dark';
+function applyMainWindowChrome(request: UiThemeRequest): void {
+  // The page color-scheme updates scrollbars and controls, but on Windows the
+  // native menu bar follows nativeTheme. After a light page scheme, that bar
+  // stays light when the page returns to dark unless themeSource is set too.
+  nativeTheme.themeSource = nativeThemeSourceFor(request);
+  const window = mainWindow;
+  if (!window || window.isDestroyed()) {
+    return;
+  }
+  try {
+    window.setBackgroundColor(mainWindowBackgroundFor(request.theme));
+  } catch {
+    // ignore
+  }
+  if (process.platform !== 'win32') {
+    return;
+  }
+  try {
+    const menu = Menu.getApplicationMenu();
+    if (menu) {
+      Menu.setApplicationMenu(menu);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function setUiTheme(request: UiThemeRequest): { theme: 'dark' | 'light' } {
+  uiThemeRequest = request;
+  uiTheme = request.theme;
+  nativeThemeSynced = true;
+  applyMainWindowChrome(request);
   if (toolbarWindow && !toolbarWindow.isDestroyed()) {
     reassertToolbarTransparentSurface(toolbarWindow);
     // Do not set color-scheme here. Chromium uses it as an opaque canvas on
@@ -814,6 +854,9 @@ function ensureMainWindowContents(window: BrowserWindow): Promise<void> {
 }
 
 function createMainWindow(): BrowserWindow {
+  if (nativeThemeSynced) {
+    nativeTheme.themeSource = nativeThemeSourceFor(uiThemeRequest);
+  }
   const iconPath = getIconPath();
   const rememberedBounds = lastMainWindowBounds;
   const window = new BrowserWindow({
@@ -826,7 +869,7 @@ function createMainWindow(): BrowserWindow {
     show: false,
     title: '影子录制器',
     icon: iconPath,
-    backgroundColor: '#020617',
+    backgroundColor: mainWindowBackgroundFor(uiThemeRequest.theme),
     webPreferences: {
       preload: path.resolve(__dirname, './preload.js'),
       nodeIntegration: false,

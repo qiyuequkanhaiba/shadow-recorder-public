@@ -1343,15 +1343,9 @@ ${OVERLAY_THEME_CSS}
       };
       window.addEventListener('mouseup', onPassivePointerUp, true);
       dragHandle.addEventListener('pointerdown', beginDrag);
-      dragHandle.addEventListener('mouseenter', () => {
-        if (lastRecording && sessionStartedAtMs != null) {
-          const elapsedSec = Math.max(0, Math.floor((Date.now() - sessionStartedAtMs) / 1000));
-          const m = String(Math.floor(elapsedSec / 60)).padStart(2, '0');
-          const s = String(elapsedSec % 60).padStart(2, '0');
-          const label = paused ? '已暂停 · ' : '录制中 · ';
-          flashStatus(label + m + ':' + s, 2000);
-        }
-      });
+      // Elapsed time stays on the screen-reader clock (#status-time). Do not
+      // flash it on hover: the status banner is centered on the 34px capsule
+      // and covers pause, flag, and stop for as long as it stays open.
       islandInner.addEventListener('pointerdown', (event) => {
         if (event.target.closest('.btn, .slim-btn, .status-capsule, .capsule-core-cluster')) return;
         beginDrag(event);

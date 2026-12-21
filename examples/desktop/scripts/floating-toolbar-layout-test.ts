@@ -1099,8 +1099,9 @@ function testPhase3StudioAndFloatingToolbarUiPolish(): void {
   const html = createFloatingToolbarHtml({ initialCollapsed: false });
   const timeline = readFileSync(join(__dirname, '../src-react/components/StudioTimelineDock.tsx'), 'utf8');
 
-  assert.match(html, /dragHandle\.addEventListener\('mouseenter'/);
-  assert.match(html, /录制中 · /);
+  assert.doesNotMatch(html, /dragHandle\.addEventListener\('mouseenter'/);
+  assert.doesNotMatch(html, /录制中 · /);
+  assert.doesNotMatch(html, /已暂停 · /);
   assert.match(html, /buttons\.export\.classList\.add\('is-switching'\)/);
   assert.match(html, /\.btn-export\.is-switching/);
 

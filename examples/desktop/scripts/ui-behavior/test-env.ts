@@ -352,7 +352,9 @@ export function installMockShadowRecorderBridge(options?: {
       collapsed: false,
       theme: 'dark' as const,
     })),
-    setUiTheme: record('setUiTheme', async (theme: 'dark' | 'light') => ({ theme })),
+    setUiTheme: record('setUiTheme', async (theme: 'dark' | 'light' | { theme: 'dark' | 'light' }) => ({
+      theme: typeof theme === 'string' ? theme : theme.theme,
+    })),
     listAvailableDisplays: record('listAvailableDisplays', async () => options?.displays ?? [
       {
         displayId: 'display-1',

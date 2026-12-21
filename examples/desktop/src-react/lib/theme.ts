@@ -76,9 +76,15 @@ export function applyTheme(mode: ThemeMode): ResolvedTheme {
 
   try {
     const bridge = (window as Window & {
-      reqcaseShadowRecorder?: { setUiTheme?: (theme: 'dark' | 'light') => Promise<unknown> };
+      reqcaseShadowRecorder?: {
+        setUiTheme?: (theme: {
+          theme: ResolvedTheme;
+          mode: ThemeMode;
+        }) => Promise<unknown>;
+      };
     }).reqcaseShadowRecorder;
-    void bridge?.setUiTheme?.(resolved);
+    // mode is required so "跟随系统" keeps nativeTheme.themeSource on system.
+    void bridge?.setUiTheme?.({ theme: resolved, mode });
   } catch {
     // ignore
   }

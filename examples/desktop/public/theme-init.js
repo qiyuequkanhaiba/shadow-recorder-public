@@ -11,6 +11,10 @@
     document.documentElement.style.colorScheme = resolved;
     var meta = document.querySelector('meta[name="color-scheme"]');
     if (meta) meta.setAttribute('content', resolved);
+    var bridge = window.reqcaseShadowRecorder;
+    if (bridge && typeof bridge.setUiTheme === 'function') {
+      bridge.setUiTheme({ theme: resolved, mode: mode });
+    }
   } catch (e) {}
 })();
 

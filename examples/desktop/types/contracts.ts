@@ -299,6 +299,8 @@ export interface RecorderConfigPayload {
   floatingToolbarEnabled?: boolean;
   /** When false, Windows system notifications are not shown. Missing means shown. */
   systemNotificationsEnabled?: boolean;
+  /** When true, the global stop shortcut opens the main window. Missing means leave it as-is. */
+  openMainWindowOnShortcutStop?: boolean;
   /** Free bytes required before a recording may start. Default 2 GiB. */
   minFreeBytesToStart?: number;
   /** Free bytes that stop an active recording. Default 1 GiB. */

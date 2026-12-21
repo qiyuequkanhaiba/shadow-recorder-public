@@ -32,6 +32,8 @@ type TranslationKey =
   | 'config.systemNotificationsEnabled'
   | 'config.systemNotificationsEnabledHint'
   | 'config.floatingToolbarPauseHint'
+  | 'config.openMainWindowOnShortcutStop'
+  | 'config.openMainWindowOnShortcutStopHint'
   | 'config.minFreeGiBToStart'
   | 'config.minFreeGiBWhileRecording'
   | 'config.captureBackend'
@@ -85,6 +87,8 @@ const translations: Record<Language, Record<TranslationKey, string>> = {
     'config.systemNotificationsEnabled': 'Windows 系统通知',
     'config.systemNotificationsEnabledHint': '关闭后不再弹出系统通知。主窗口里的提示和悬浮窗里的状态不受影响。',
     'config.floatingToolbarPauseHint': '暂停和继续还没有快捷键。关掉悬浮窗后，请在下面设置，或使用托盘菜单。',
+    'config.openMainWindowOnShortcutStop': '快捷键停止后打开主页面',
+    'config.openMainWindowOnShortcutStopHint': '影响全局停止快捷键和托盘里的停止。关闭时主页面保持原样；打开时，停止后会打开主页面。主页面和悬浮窗上的停止按钮不受影响。',
     'config.minFreeGiBToStart': '开始录制所需剩余空间 (GiB)',
     'config.minFreeGiBWhileRecording': '录制中停止阈值 (GiB)',
     'config.captureBackend': '捕获后端',
@@ -137,6 +141,8 @@ const translations: Record<Language, Record<TranslationKey, string>> = {
     'config.systemNotificationsEnabled': 'Windows system notifications',
     'config.systemNotificationsEnabledHint': 'When off, system notifications are not shown. Messages inside the main window and the toolbar stay.',
     'config.floatingToolbarPauseHint': 'Pause and resume have no shortcut yet. Set one below, or use the tray menu.',
+    'config.openMainWindowOnShortcutStop': 'Open the main window after the stop shortcut',
+    'config.openMainWindowOnShortcutStopHint': 'Affects the global stop shortcut and the tray Stop item. Off leaves the main window as it is. On opens it after stopping. The stop buttons on the main page and the toolbar are unchanged.',
     'config.minFreeGiBToStart': 'Free space required to start (GiB)',
     'config.minFreeGiBWhileRecording': 'Stop recording below (GiB)',
     'config.captureBackend': 'Capture Backend',

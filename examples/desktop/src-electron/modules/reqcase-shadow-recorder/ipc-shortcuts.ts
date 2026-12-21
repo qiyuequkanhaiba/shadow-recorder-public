@@ -1,5 +1,5 @@
 import { BrowserWindow, globalShortcut } from 'electron';
-import { showSystemNotification } from '../../desktop-preferences';
+import { shouldOpenMainWindowOnShortcutStop, showSystemNotification } from '../../desktop-preferences';
 import type { WebContents } from 'electron';
 
 import { beginAreaScreenshot, captureInstantScreenshot, pinQuickScreenshot } from '../../screenshot-session';
@@ -21,6 +21,7 @@ export interface IpcShortcutCoordinatorOptions {
   getRendererTargets: () => WebContents[];
   isFloatingToolbarVisible: () => boolean;
   setFloatingToolbarCollapsed: (collapsed: boolean) => { collapsed: boolean };
+  showMainWindow: () => void;
   pushMetricsToSubscribers: (force?: boolean) => void;
   notifySessionsChanged: (reason: string) => void;
 }
@@ -90,6 +91,9 @@ export function createIpcShortcutCoordinator(
       options.pushMetricsToSubscribers(true);
       options.notifySessionsChanged('shortcut-stop');
       notifyShortcutResult('⏹ 全局快捷键：循环录像已停止', 'success');
+      if (shouldOpenMainWindowOnShortcutStop(options.getRuntimeConfig())) {
+        options.showMainWindow();
+      }
     } catch (error: unknown) {
       console.error('Failed to stop recording from global shortcut', error);
       notifyShortcutResult(`停止录制失败：${error instanceof Error ? error.message : String(error)}`, 'error');

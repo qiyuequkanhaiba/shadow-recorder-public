@@ -242,6 +242,12 @@ function sanitizeRecorderConfig(input: ReqCaseShadowRecorderConfig): ReqCaseShad
     delete output.systemNotificationsEnabled;
   }
 
+  if (typeof input.openMainWindowOnShortcutStop === 'boolean') {
+    output.openMainWindowOnShortcutStop = input.openMainWindowOnShortcutStop;
+  } else {
+    delete output.openMainWindowOnShortcutStop;
+  }
+
   const rawAudioAck = typeof input.audioPrivacyAcknowledgedAt === 'string'
     ? input.audioPrivacyAcknowledgedAt.trim()
     : '';

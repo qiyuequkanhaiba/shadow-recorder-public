@@ -56,6 +56,7 @@ export const DEFAULT_CONFIG: RecorderConfigPayload = {
   shortcutStopRecording: 'CommandOrControl+Shift+S',
   floatingToolbarEnabled: true,
   systemNotificationsEnabled: true,
+  openMainWindowOnShortcutStop: false,
   audioCaptureEnabled: false,
   systemAudioEnabled: false,
   microphoneCaptureEnabled: false,

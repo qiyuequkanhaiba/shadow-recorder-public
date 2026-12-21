@@ -182,6 +182,25 @@ export function ShortcutsSettingsSection(props: ShortcutsSettingsSectionProps) {
               </span>
             </label>
           </div>
+          <div className={styles.fieldSpan}>
+            <label className={styles.toggleLabel}>
+              <input
+                type="checkbox"
+                className={styles.toggleInput}
+                checked={props.config.openMainWindowOnShortcutStop === true}
+                onChange={(event) => {
+                  props.setConfig((current) => ({
+                    ...current,
+                    openMainWindowOnShortcutStop: event.target.checked,
+                  }));
+                }}
+              />
+              <span className={styles.toggleCopy}>
+                <strong className={styles.toggleTitle}>{t('config.openMainWindowOnShortcutStop')}</strong>
+                <small className={styles.toggleSub}>{t('config.openMainWindowOnShortcutStopHint')}</small>
+              </span>
+            </label>
+          </div>
           <ScreenshotShortcutField
             label={t('config.shortcutStart')}
             value={props.config.shortcutStartRecording}

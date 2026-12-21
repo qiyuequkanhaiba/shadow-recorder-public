@@ -130,14 +130,17 @@ function run(): void {
   const omittedDesktopPreferences = sanitizeRecorderSettings({ config: {} });
   assert.equal(omittedDesktopPreferences.config?.floatingToolbarEnabled, undefined);
   assert.equal(omittedDesktopPreferences.config?.systemNotificationsEnabled, undefined);
+  assert.equal(omittedDesktopPreferences.config?.openMainWindowOnShortcutStop, undefined);
   const disabledDesktopPreferences = sanitizeRecorderSettings({
     config: {
       floatingToolbarEnabled: false,
       systemNotificationsEnabled: false,
+      openMainWindowOnShortcutStop: true,
     },
   });
   assert.equal(disabledDesktopPreferences.config?.floatingToolbarEnabled, false);
   assert.equal(disabledDesktopPreferences.config?.systemNotificationsEnabled, false);
+  assert.equal(disabledDesktopPreferences.config?.openMainWindowOnShortcutStop, true);
 
   assertThrowsValidation('exportEvidence', () => {
     parseIpcInput(ExportEvidenceInputSchema, { outputMode: 'tar' }, 'exportEvidence');

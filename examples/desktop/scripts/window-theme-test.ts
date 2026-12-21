@@ -6,6 +6,7 @@ import {
   isFloatingToolbarEnabled,
   isSystemNotificationsEnabled,
   nextToolbarPreferenceEffect,
+  shouldOpenMainWindowOnShortcutStop,
 } from '../src-electron/desktop-preferences';
 import {
   mainWindowBackgroundFor,
@@ -96,6 +97,9 @@ function testDesktopPreferencesDefaultOn(): void {
   assert.equal(isFloatingToolbarEnabled({ floatingToolbarEnabled: false }), false);
   assert.equal(isSystemNotificationsEnabled(undefined), true);
   assert.equal(isSystemNotificationsEnabled({ systemNotificationsEnabled: false }), false);
+  assert.equal(shouldOpenMainWindowOnShortcutStop(undefined), false);
+  assert.equal(shouldOpenMainWindowOnShortcutStop({}), false);
+  assert.equal(shouldOpenMainWindowOnShortcutStop({ openMainWindowOnShortcutStop: true }), true);
   assert.equal(nextToolbarPreferenceEffect(null, true), 'show');
   assert.equal(nextToolbarPreferenceEffect(null, false), 'hide');
   assert.equal(nextToolbarPreferenceEffect(true, true), 'unchanged');
@@ -104,9 +108,15 @@ function testDesktopPreferencesDefaultOn(): void {
 
   const nativeSource = readFileSync(join(__dirname, '../src-electron/native-binding.ts'), 'utf8');
   const setConfig = nativeSource.slice(nativeSource.indexOf('export function setRecorderConfig'));
-  assert.doesNotMatch(setConfig.slice(0, 2500), /floatingToolbarEnabled|systemNotificationsEnabled/);
+  assert.doesNotMatch(setConfig.slice(0, 2500), /floatingToolbarEnabled|systemNotificationsEnabled|openMainWindowOnShortcutStop/);
   const mainSource = readFileSync(join(__dirname, '../src-electron/main.ts'), 'utf8');
   assert.match(mainSource, /showFloatingToolbar\('user'\)/);
+  assert.match(mainSource, /hideWindowToTray: \(\) => \{[\s\S]*showFloatingToolbar\('user'\);[\s\S]*disposeMainWindow\(\);/);
+  const shortcutSource = readFileSync(
+    join(__dirname, '../src-electron/modules/reqcase-shadow-recorder/ipc-shortcuts.ts'),
+    'utf8',
+  );
+  assert.match(shortcutSource, /shouldOpenMainWindowOnShortcutStop\(options\.getRuntimeConfig\(\)\)[\s\S]*options\.showMainWindow\(\)/);
   assert.match(mainSource, /syncFloatingToolbarPreference/);
 }
 

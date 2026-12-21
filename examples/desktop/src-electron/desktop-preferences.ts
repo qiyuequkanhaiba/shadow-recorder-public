@@ -1,12 +1,14 @@
 export type DesktopPreferenceConfig = {
   floatingToolbarEnabled?: boolean;
   systemNotificationsEnabled?: boolean;
+  openMainWindowOnShortcutStop?: boolean;
 };
 
 export type ToolbarPreferenceEffect = 'show' | 'hide' | 'unchanged';
 
 let floatingToolbarEnabled = true;
 let systemNotificationsEnabled = true;
+let openMainWindowOnShortcutStop = false;
 let toolbarSessionVisible = false;
 let toolbarPreferenceSeen = false;
 
@@ -16,6 +18,13 @@ export function isFloatingToolbarEnabled(config: DesktopPreferenceConfig | undef
 
 export function isSystemNotificationsEnabled(config: DesktopPreferenceConfig | undefined): boolean {
   return config?.systemNotificationsEnabled !== false;
+}
+
+/** Missing or false keeps the main window where it is. Only an explicit true opens it. */
+export function shouldOpenMainWindowOnShortcutStop(
+  config: DesktopPreferenceConfig | undefined,
+): boolean {
+  return config?.openMainWindowOnShortcutStop === true;
 }
 
 export function nextToolbarPreferenceEffect(
@@ -30,6 +39,10 @@ export function nextToolbarPreferenceEffect(
 
 export function isFloatingToolbarAutoEnabled(): boolean {
   return floatingToolbarEnabled;
+}
+
+export function isOpenMainWindowOnShortcutStopEnabled(): boolean {
+  return openMainWindowOnShortcutStop;
 }
 
 export function isToolbarSessionVisible(): boolean {
@@ -55,6 +68,7 @@ export function applyDesktopPreferences(
   toolbarPreferenceSeen = true;
   floatingToolbarEnabled = enabled;
   systemNotificationsEnabled = isSystemNotificationsEnabled(config);
+  openMainWindowOnShortcutStop = shouldOpenMainWindowOnShortcutStop(config);
   if (effect !== 'unchanged') {
     toolbarSessionVisible = false;
   }

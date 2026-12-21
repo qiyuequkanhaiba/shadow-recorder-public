@@ -58,6 +58,7 @@ import {
   applyDesktopPreferences,
   clearToolbarSessionVisible,
   isFloatingToolbarAutoEnabled,
+  isOpenMainWindowOnShortcutStopEnabled,
   isToolbarSessionVisible,
   markToolbarSessionVisible,
   showSystemNotification,
@@ -973,7 +974,9 @@ function createMainWindow(): BrowserWindow {
       showFloatingToolbar();
       showSystemNotification({
         title: '影子录制器',
-        body: '主界面已隐藏，悬浮窗与托盘仍可继续操作。',
+        body: isFloatingToolbarAutoEnabled() || isToolbarSessionVisible()
+          ? '主界面已隐藏，悬浮窗与托盘仍可继续操作。'
+          : '主界面已隐藏，请用快捷键或托盘继续操作。',
         icon: iconPath,
       });
     }
@@ -1329,11 +1332,15 @@ function stopBackgroundRecording(): void {
   if (!recorderService) {
     return;
   }
-  if (recorderService.isRecording()) {
+  const wasRecording = recorderService.isRecording();
+  if (wasRecording) {
     recorderService.stop();
     setFloatingToolbarCollapsed(false);
   }
   showFloatingToolbar();
+  if (wasRecording && isOpenMainWindowOnShortcutStopEnabled()) {
+    showMainWindow();
+  }
 }
 
 async function exportDiagnosticsFromTray(): Promise<void> {
@@ -1400,8 +1407,9 @@ function registerAppShortcuts(): void {
 function registerIpc(): void {
   recorderService = registerReqCaseShadowRecorderIpc({
     hideWindowToTray: () => {
+      // Explicit summon. Session-only: it does not write floatingToolbarEnabled.
+      showFloatingToolbar('user');
       disposeMainWindow();
-      showFloatingToolbar();
     },
     showWindow: () => {
       showMainWindow();

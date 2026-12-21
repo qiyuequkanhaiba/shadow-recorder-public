@@ -610,6 +610,7 @@ export function registerReqCaseShadowRecorderIpc(
     getRendererTargets: options.getRendererTargets,
     isFloatingToolbarVisible: options.isFloatingToolbarVisible,
     setFloatingToolbarCollapsed: options.setFloatingToolbarCollapsed,
+    showMainWindow: options.showWindow,
     pushMetricsToSubscribers: (force?: boolean) => {
       pushMetricsToSubscribers(force);
     },

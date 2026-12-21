@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog, ipcMain, Notification as ElectronNotification } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain } from 'electron';
+import { applyDesktopPreferences, showSystemNotification, type ToolbarPreferenceEffect } from '../../desktop-preferences';
 import { listAllowedDataUrls, listAllowedFileUrls } from '../../trusted-entries';
 import { isTrustedIpcSender } from '../../trusted-sender';
 import { parseUiThemeRequest, type UiThemeRequest } from '../../window-theme';
@@ -528,6 +529,7 @@ type RegisterReqCaseIpcOptions = {
   getFloatingToolbarState: () => { collapsed: boolean; theme: 'dark' | 'light' };
   isFloatingToolbarVisible: () => boolean;
   setUiTheme: (request: UiThemeRequest) => { theme: 'dark' | 'light' };
+  syncFloatingToolbarPreference: (effect: ToolbarPreferenceEffect) => void;
   fitFloatingToolbarSize: (
     event: IpcMainInvokeEvent,
     request: FloatingToolbarFitRequest,
@@ -833,6 +835,8 @@ export function registerReqCaseShadowRecorderIpc(
     void saveRecorderSettings(runtimeSettings);
   }
 
+  options.syncFloatingToolbarPreference(applyDesktopPreferences(runtimeSettings.config));
+
   const restorePersistedSemanticProfile = (): void => {
     const fromList = Array.isArray(runtimeSettings.semanticProfiles)
       ? (runtimeSettings.semanticProfiles as any[])
@@ -1017,10 +1021,10 @@ export function registerReqCaseShadowRecorderIpc(
     options.setFloatingToolbarCollapsed(true);
     pushMetricsToSubscribers(true);
     notifySessionsChanged('start');
-    new ElectronNotification({
+    showSystemNotification({
       title: 'ReqCaseIntelligence',
       body: '▶ 循环录像已开始',
-    }).show();
+    });
   });
 
 
@@ -1029,10 +1033,10 @@ export function registerReqCaseShadowRecorderIpc(
     options.setFloatingToolbarCollapsed(false);
     pushMetricsToSubscribers(true);
     notifySessionsChanged('stop');
-    new ElectronNotification({
+    showSystemNotification({
       title: 'ReqCaseIntelligence',
       body: '⏹ 循环录像已停止',
-    }).show();
+    });
     options.showWindow();
   });
 
@@ -1311,6 +1315,7 @@ export function registerReqCaseShadowRecorderIpc(
       const config = parseConfigInput(rawConfig);
       service.setConfig(config);
       updateShortcuts(config);
+      options.syncFloatingToolbarPreference(applyDesktopPreferences(config));
       pushMetricsToSubscribers(true);
       runtimeSettings = {
         ...runtimeSettings,
@@ -1336,6 +1341,7 @@ export function registerReqCaseShadowRecorderIpc(
       if (sanitized.config) {
         service.setConfig(sanitized.config);
         updateShortcuts(sanitized.config);
+        options.syncFloatingToolbarPreference(applyDesktopPreferences(sanitized.config));
       }
       await saveRecorderSettings(runtimeSettings);
       return runtimeSettings;

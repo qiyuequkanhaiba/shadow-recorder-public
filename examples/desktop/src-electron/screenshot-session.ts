@@ -4,7 +4,6 @@ import path from 'node:path';
 
 import {
   BrowserWindow,
-  Notification as ElectronNotification,
   app,
   clipboard,
   desktopCapturer,
@@ -15,6 +14,7 @@ import {
   type WebContents,
 } from 'electron';
 
+import { showSystemNotification } from './desktop-preferences';
 import { captureScreenshot, windowBoundsAtPoint } from './native-binding';
 import { allowExactDataUrl, allowExactFile } from './trusted-entries';
 import { fileUrlForPath } from './trusted-sender';
@@ -106,10 +106,7 @@ let delayCancelled = false;
 const pins = new Map<string, BrowserWindow>();
 
 function notify(title: string, body: string): void {
-  if (!ElectronNotification.isSupported()) {
-    return;
-  }
-  new ElectronNotification({ title, body }).show();
+  showSystemNotification({ title, body });
 }
 
 function privacyPayload(config: PrivacyConfig | undefined) {

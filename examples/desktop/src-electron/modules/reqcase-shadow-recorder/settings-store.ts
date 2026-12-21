@@ -230,6 +230,18 @@ function sanitizeRecorderConfig(input: ReqCaseShadowRecorderConfig): ReqCaseShad
     delete output.hideScreenshotUiFromCapture;
   }
 
+  if (typeof input.floatingToolbarEnabled === 'boolean') {
+    output.floatingToolbarEnabled = input.floatingToolbarEnabled;
+  } else {
+    delete output.floatingToolbarEnabled;
+  }
+
+  if (typeof input.systemNotificationsEnabled === 'boolean') {
+    output.systemNotificationsEnabled = input.systemNotificationsEnabled;
+  } else {
+    delete output.systemNotificationsEnabled;
+  }
+
   const rawAudioAck = typeof input.audioPrivacyAcknowledgedAt === 'string'
     ? input.audioPrivacyAcknowledgedAt.trim()
     : '';

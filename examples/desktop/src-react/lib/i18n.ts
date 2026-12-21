@@ -27,6 +27,11 @@ type TranslationKey =
   | 'config.screenshotDelay'
   | 'config.hideScreenshotUiFromCapture'
   | 'config.hideScreenshotUiFromCaptureHint'
+  | 'config.floatingToolbarEnabled'
+  | 'config.floatingToolbarEnabledHint'
+  | 'config.systemNotificationsEnabled'
+  | 'config.systemNotificationsEnabledHint'
+  | 'config.floatingToolbarPauseHint'
   | 'config.minFreeGiBToStart'
   | 'config.minFreeGiBWhileRecording'
   | 'config.captureBackend'
@@ -75,6 +80,11 @@ const translations: Record<Language, Record<TranslationKey, string>> = {
     'config.screenshotDelay': '截图倒计时',
     'config.hideScreenshotUiFromCapture': '截图界面不进录像',
     'config.hideScreenshotUiFromCaptureHint': '用远程桌面时，如果看不到截图框，请关掉',
+    'config.floatingToolbarEnabled': '显示桌面悬浮窗',
+    'config.floatingToolbarEnabledHint': '关闭后不再在桌面上悬浮。开始、暂停和停止仍用下面的快捷键，托盘菜单也始终可用。',
+    'config.systemNotificationsEnabled': 'Windows 系统通知',
+    'config.systemNotificationsEnabledHint': '关闭后不再弹出系统通知。主窗口里的提示和悬浮窗里的状态不受影响。',
+    'config.floatingToolbarPauseHint': '暂停和继续还没有快捷键。关掉悬浮窗后，请在下面设置，或使用托盘菜单。',
     'config.minFreeGiBToStart': '开始录制所需剩余空间 (GiB)',
     'config.minFreeGiBWhileRecording': '录制中停止阈值 (GiB)',
     'config.captureBackend': '捕获后端',
@@ -122,6 +132,11 @@ const translations: Record<Language, Record<TranslationKey, string>> = {
     'config.screenshotDelay': 'Screenshot Delay',
     'config.hideScreenshotUiFromCapture': 'Keep screenshot UI out of recordings',
     'config.hideScreenshotUiFromCaptureHint': 'If a remote desktop cannot see the selection box, turn this off',
+    'config.floatingToolbarEnabled': 'Show the desktop toolbar',
+    'config.floatingToolbarEnabledHint': 'When off, the toolbar stays off the desktop. Start, pause, and stop still use the shortcuts below, and the tray menu stays available.',
+    'config.systemNotificationsEnabled': 'Windows system notifications',
+    'config.systemNotificationsEnabledHint': 'When off, system notifications are not shown. Messages inside the main window and the toolbar stay.',
+    'config.floatingToolbarPauseHint': 'Pause and resume have no shortcut yet. Set one below, or use the tray menu.',
     'config.minFreeGiBToStart': 'Free space required to start (GiB)',
     'config.minFreeGiBWhileRecording': 'Stop recording below (GiB)',
     'config.captureBackend': 'Capture Backend',

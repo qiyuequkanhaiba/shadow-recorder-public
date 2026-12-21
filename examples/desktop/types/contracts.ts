@@ -295,6 +295,10 @@ export interface RecorderConfigPayload {
   screenshotDelaySeconds?: number;
   /** When true, screenshot selection UI is excluded from screen capture while this app is recording. Default true. */
   hideScreenshotUiFromCapture?: boolean;
+  /** When false, the desktop floating toolbar stays hidden. Missing means shown. */
+  floatingToolbarEnabled?: boolean;
+  /** When false, Windows system notifications are not shown. Missing means shown. */
+  systemNotificationsEnabled?: boolean;
   /** Free bytes required before a recording may start. Default 2 GiB. */
   minFreeBytesToStart?: number;
   /** Free bytes that stop an active recording. Default 1 GiB. */

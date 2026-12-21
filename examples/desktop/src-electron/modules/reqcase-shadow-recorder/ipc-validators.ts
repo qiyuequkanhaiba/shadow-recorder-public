@@ -66,6 +66,8 @@ export const RecorderConfigSchema = z.object({
   shortcutCapturePin: z.string().optional(),
   screenshotDelaySeconds: z.number().finite().optional(),
   hideScreenshotUiFromCapture: z.boolean().optional(),
+  floatingToolbarEnabled: z.boolean().optional(),
+  systemNotificationsEnabled: z.boolean().optional(),
   maskRegions: z.array(z.object({
     x: z.number().finite(),
     y: z.number().finite(),

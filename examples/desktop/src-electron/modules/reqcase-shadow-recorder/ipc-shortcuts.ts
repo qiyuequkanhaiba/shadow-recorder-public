@@ -1,4 +1,5 @@
-import { BrowserWindow, globalShortcut, Notification as ElectronNotification } from 'electron';
+import { BrowserWindow, globalShortcut } from 'electron';
+import { showSystemNotification } from '../../desktop-preferences';
 import type { WebContents } from 'electron';
 
 import { beginAreaScreenshot, captureInstantScreenshot, pinQuickScreenshot } from '../../screenshot-session';
@@ -63,7 +64,7 @@ export function createIpcShortcutCoordinator(
       BrowserWindow.getAllWindows().every((window) => !window.isVisible())
       && !options.isFloatingToolbarVisible()
     ) {
-      new ElectronNotification({ title: 'ReqCaseIntelligence', body }).show();
+      showSystemNotification({ title: 'ReqCaseIntelligence', body });
     }
   };
 

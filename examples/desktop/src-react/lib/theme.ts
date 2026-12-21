@@ -45,8 +45,15 @@ export function themeModeLabel(mode: ThemeMode): string {
 }
 
 export function nextThemeMode(mode: ThemeMode): ThemeMode {
-  const index = THEME_MODES.indexOf(mode);
-  return THEME_MODES[(index + 1) % THEME_MODES.length] ?? 'dark';
+  const currentResolved = resolveTheme(mode);
+  const index = Math.max(0, THEME_MODES.indexOf(mode));
+  for (let step = 1; step <= THEME_MODES.length; step += 1) {
+    const candidate = THEME_MODES[(index + step) % THEME_MODES.length] ?? 'dark';
+    if (resolveTheme(candidate) !== currentResolved) {
+      return candidate;
+    }
+  }
+  return 'dark';
 }
 
 /** Apply theme to document root. Safe to call before React mounts. */

@@ -3,10 +3,16 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
+  isFloatingToolbarEnabled,
+  isSystemNotificationsEnabled,
+  nextToolbarPreferenceEffect,
+} from '../src-electron/desktop-preferences';
+import {
   mainWindowBackgroundFor,
   nativeThemeSourceFor,
   parseUiThemeRequest,
 } from '../src-electron/window-theme';
+import { nextThemeMode } from '../src-react/lib/theme';
 
 function testParseUiThemeRequest(): void {
   assert.deepEqual(parseUiThemeRequest('dark'), { theme: 'dark', mode: 'dark' });
@@ -46,10 +52,71 @@ function testMainWindowChromeFollowsRendererTheme(): void {
   assert.match(mainSource, /document\.documentElement\.style\.colorScheme='only light'/);
 }
 
+function testSecondLaunchReusesTheRunningInstance(): void {
+  const mainSource = readFileSync(join(__dirname, '../src-electron/main.ts'), 'utf8');
+  assert.match(mainSource, /const hasSingleInstanceLock = app\.requestSingleInstanceLock\(\);/);
+  assert.match(mainSource, /app\.on\('second-instance'/);
+  assert.match(mainSource, /focusRunningInstance\(\)/);
+  assert.match(mainSource, /\} else \{\s*\/\/[\s\S]*app\.exit\(0\);/);
+  assert.match(mainSource, /if \(!hasSingleInstanceLock\) \{\s*return;\s*\}/);
+  assert.match(
+    mainSource,
+    /function focusRunningInstance\(\): void \{[\s\S]*showFloatingToolbar\(\);[\s\S]*recorderService\?\.isRecording\(\)[\s\S]*showMainWindow\(\);/,
+  );
+  assert.match(mainSource, /app\.whenReady\(\)\.then\(\(\) => \{\s*if \(!hasSingleInstanceLock\) \{\s*return;\s*\}/);
+}
+
+function withSystemTheme(theme: 'light' | 'dark', run: () => void): void {
+  const previous = globalThis.window;
+  globalThis.window = {
+    matchMedia: (query: string) => ({ matches: theme === 'light' && query.includes('light') }),
+  } as unknown as Window & typeof globalThis.window;
+  try {
+    run();
+  } finally {
+    globalThis.window = previous;
+  }
+}
+
+function testLightThemeReachesDarkInOneClick(): void {
+  withSystemTheme('light', () => {
+    assert.equal(nextThemeMode('light'), 'dark');
+    assert.equal(nextThemeMode('system'), 'dark');
+  });
+  withSystemTheme('dark', () => {
+    assert.equal(nextThemeMode('light'), 'system');
+    assert.equal(nextThemeMode('dark'), 'light');
+    assert.equal(nextThemeMode('system'), 'light');
+  });
+}
+
+function testDesktopPreferencesDefaultOn(): void {
+  assert.equal(isFloatingToolbarEnabled(undefined), true);
+  assert.equal(isFloatingToolbarEnabled({}), true);
+  assert.equal(isFloatingToolbarEnabled({ floatingToolbarEnabled: false }), false);
+  assert.equal(isSystemNotificationsEnabled(undefined), true);
+  assert.equal(isSystemNotificationsEnabled({ systemNotificationsEnabled: false }), false);
+  assert.equal(nextToolbarPreferenceEffect(null, true), 'show');
+  assert.equal(nextToolbarPreferenceEffect(null, false), 'hide');
+  assert.equal(nextToolbarPreferenceEffect(true, true), 'unchanged');
+  assert.equal(nextToolbarPreferenceEffect(false, true), 'show');
+  assert.equal(nextToolbarPreferenceEffect(true, false), 'hide');
+
+  const nativeSource = readFileSync(join(__dirname, '../src-electron/native-binding.ts'), 'utf8');
+  const setConfig = nativeSource.slice(nativeSource.indexOf('export function setRecorderConfig'));
+  assert.doesNotMatch(setConfig.slice(0, 2500), /floatingToolbarEnabled|systemNotificationsEnabled/);
+  const mainSource = readFileSync(join(__dirname, '../src-electron/main.ts'), 'utf8');
+  assert.match(mainSource, /showFloatingToolbar\('user'\)/);
+  assert.match(mainSource, /syncFloatingToolbarPreference/);
+}
+
 function run(): void {
   testParseUiThemeRequest();
   testNativeThemeSourceFollowsExplicitThemeAndSystemMode();
   testMainWindowChromeFollowsRendererTheme();
+  testSecondLaunchReusesTheRunningInstance();
+  testLightThemeReachesDarkInOneClick();
+  testDesktopPreferencesDefaultOn();
   console.log('[window-theme-test] PASS');
 }
 

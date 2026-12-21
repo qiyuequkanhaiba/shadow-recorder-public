@@ -54,6 +54,8 @@ export const DEFAULT_CONFIG: RecorderConfigPayload = {
   maskRegions: [],
   shortcutStartRecording: 'CommandOrControl+Shift+R',
   shortcutStopRecording: 'CommandOrControl+Shift+S',
+  floatingToolbarEnabled: true,
+  systemNotificationsEnabled: true,
   audioCaptureEnabled: false,
   systemAudioEnabled: false,
   microphoneCaptureEnabled: false,

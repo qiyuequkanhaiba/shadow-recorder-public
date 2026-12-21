@@ -127,6 +127,18 @@ function run(): void {
   assert.equal(sanitizedSemanticSettings.config?.defectPreWindowSeconds, 600);
   assert.equal(sanitizedSemanticSettings.config?.defectPostWindowSeconds, 0);
 
+  const omittedDesktopPreferences = sanitizeRecorderSettings({ config: {} });
+  assert.equal(omittedDesktopPreferences.config?.floatingToolbarEnabled, undefined);
+  assert.equal(omittedDesktopPreferences.config?.systemNotificationsEnabled, undefined);
+  const disabledDesktopPreferences = sanitizeRecorderSettings({
+    config: {
+      floatingToolbarEnabled: false,
+      systemNotificationsEnabled: false,
+    },
+  });
+  assert.equal(disabledDesktopPreferences.config?.floatingToolbarEnabled, false);
+  assert.equal(disabledDesktopPreferences.config?.systemNotificationsEnabled, false);
+
   assertThrowsValidation('exportEvidence', () => {
     parseIpcInput(ExportEvidenceInputSchema, { outputMode: 'tar' }, 'exportEvidence');
   });

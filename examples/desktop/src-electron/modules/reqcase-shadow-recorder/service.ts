@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
-import { app, Notification } from 'electron';
+import { app } from 'electron';
+import { showSystemNotification } from '../../desktop-preferences';
 
 import {
   DISK_CHECK_INTERVAL_MS,
@@ -460,10 +461,10 @@ export class ReqCaseShadowRecorderService {
     } catch (error) {
       console.error('[disk-space] stop failed', error);
     }
-    new Notification({
+    showSystemNotification({
       title: 'ReqCaseIntelligence',
       body: DISK_RECORDING_STOPPED_MESSAGE,
-    }).show();
+    });
   }
 
   private notifyDiskSpace(error: unknown): void {
@@ -471,10 +472,10 @@ export class ReqCaseShadowRecorderService {
     if (!message.includes('磁盘剩余空间不足') && !message.includes('无法读取磁盘剩余空间')) {
       return;
     }
-    new Notification({
+    showSystemNotification({
       title: 'ReqCaseIntelligence',
       body: message,
-    }).show();
+    });
   }
 
   private resolveConfiguredDisplayIds(

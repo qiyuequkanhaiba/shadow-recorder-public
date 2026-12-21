@@ -11,7 +11,6 @@ import {
   Menu,
   nativeImage,
   nativeTheme,
-  Notification,
   protocol,
   screen,
   shell,
@@ -55,6 +54,15 @@ import {
   nativeThemeSourceFor,
   type UiThemeRequest,
 } from './window-theme';
+import {
+  applyDesktopPreferences,
+  clearToolbarSessionVisible,
+  isFloatingToolbarAutoEnabled,
+  isToolbarSessionVisible,
+  markToolbarSessionVisible,
+  showSystemNotification,
+  type ToolbarPreferenceEffect,
+} from './desktop-preferences';
 
 let mainWindow: BrowserWindow | null = null;
 let toolbarWindow: BrowserWindow | null = null;
@@ -963,11 +971,11 @@ function createMainWindow(): BrowserWindow {
       event.preventDefault();
       disposeMainWindow();
       showFloatingToolbar();
-      new Notification({
+      showSystemNotification({
         title: '影子录制器',
         body: '主界面已隐藏，悬浮窗与托盘仍可继续操作。',
         icon: iconPath,
-      }).show();
+      });
     }
   });
 
@@ -1050,6 +1058,21 @@ function showMainWindow(): void {
   window.focus();
 }
 
+function focusRunningInstance(): void {
+  showFloatingToolbar();
+  if (recorderService?.isRecording()) {
+    showSystemNotification({
+      title: '影子录制器',
+      body: isFloatingToolbarAutoEnabled() || isToolbarSessionVisible()
+        ? '程序已在运行。录制期间请用悬浮窗或托盘操作。'
+        : '程序已在运行。录制期间请用快捷键或托盘操作。',
+      icon: getIconPath(),
+    });
+    return;
+  }
+  showMainWindow();
+}
+
 function refreshTrayMenu(): void {
   if (!tray) {
     return;
@@ -1079,7 +1102,7 @@ function refreshTrayMenu(): void {
       {
         label: '显示悬浮窗',
         click: () => {
-          showFloatingToolbar();
+          showFloatingToolbar('user');
         },
       },
       {
@@ -1209,7 +1232,7 @@ function createToolbarWindow(): BrowserWindow {
   });
 
   window.once('ready-to-show', () => {
-    if (!appQuitting) {
+    if (!appQuitting && (isFloatingToolbarAutoEnabled() || isToolbarSessionVisible())) {
       if (process.platform === 'win32') {
         protectFloatingToolbarSurface(window.getNativeWindowHandle());
       }
@@ -1235,6 +1258,9 @@ function createToolbarWindow(): BrowserWindow {
   window.on('close', (event) => {
     if (!appQuitting) {
       event.preventDefault();
+      if (!isFloatingToolbarAutoEnabled()) {
+        clearToolbarSessionVisible();
+      }
       window.hide();
     }
   });
@@ -1260,10 +1286,32 @@ function ensureFloatingToolbar(): BrowserWindow {
   return toolbarWindow;
 }
 
-function showFloatingToolbar(): void {
+function hideFloatingToolbar(): void {
+  if (toolbarWindow && !toolbarWindow.isDestroyed()) {
+    toolbarWindow.hide();
+  }
+}
+
+function showFloatingToolbar(reason: 'auto' | 'user' = 'auto'): void {
+  if (reason === 'user') {
+    markToolbarSessionVisible();
+  } else if (!isFloatingToolbarAutoEnabled() && !isToolbarSessionVisible()) {
+    return;
+  }
   const window = ensureFloatingToolbar();
   window.showInactive();
   window.moveTop();
+}
+
+function syncFloatingToolbarPreference(effect: ToolbarPreferenceEffect): void {
+  if (effect === 'unchanged') {
+    return;
+  }
+  if (effect === 'show') {
+    showFloatingToolbar('auto');
+    return;
+  }
+  hideFloatingToolbar();
 }
 
 function startBackgroundRecording(): void {
@@ -1306,19 +1354,19 @@ async function exportDiagnosticsFromTray(): Promise<void> {
       lastMetrics: recorderService?.isNativeLoaded() ? recorderService.getMetrics() : undefined,
       recentErrors: recorderDiagnosticsErrorLog.list(),
     });
-    new Notification({
+    showSystemNotification({
       title: 'Shadow Recorder',
       body: `Diagnostics bundle exported: ${exported.zipPath}`,
       icon: getIconPath(),
-    }).show();
+    });
   } catch (error) {
     recorderDiagnosticsErrorLog.record(error, 'exportDiagnosticsFromTray');
     console.error('[diagnostics] export failed', error);
-    new Notification({
+    showSystemNotification({
       title: 'Shadow Recorder',
       body: 'Diagnostics export failed. Check the main process log.',
       icon: getIconPath(),
-    }).show();
+    });
   }
 }
 
@@ -1362,6 +1410,7 @@ function registerIpc(): void {
     getFloatingToolbarState,
     isFloatingToolbarVisible: () => Boolean(toolbarWindow && !toolbarWindow.isDestroyed() && toolbarWindow.isVisible()),
     setUiTheme,
+    syncFloatingToolbarPreference,
     fitFloatingToolbarSize,
     moveFloatingToolbar,
     setFloatingToolbarDragging,
@@ -1381,16 +1430,34 @@ function registerIpc(): void {
   });
 }
 
+const hasSingleInstanceLock = app.requestSingleInstanceLock();
+let revealMainWindowOnReady = OPEN_MAIN_WINDOW_ON_START;
+
+if (hasSingleInstanceLock) {
+  app.on('second-instance', () => {
+    if (!app.isReady()) {
+      revealMainWindowOnReady = true;
+      return;
+    }
+    focusRunningInstance();
+  });
+} else {
+  // A second launch must not create another tray, toolbar, or recorder.
+  app.exit(0);
+}
+
 app.whenReady().then(() => {
+  if (!hasSingleInstanceLock) {
+    return;
+  }
   registerMediaProtocol();
   registerIpc();
   screen.on('display-metrics-changed', () => {
     refreshFloatingToolbarForDisplayMetrics();
   });
   createTray();
-  ensureFloatingToolbar();
   registerAppShortcuts();
-  if (OPEN_MAIN_WINDOW_ON_START) {
+  if (revealMainWindowOnReady) {
     setTimeout(() => {
       showMainWindow();
     }, 1200);

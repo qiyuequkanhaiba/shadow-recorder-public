@@ -58,13 +58,18 @@ function testSecondLaunchReusesTheRunningInstance(): void {
   assert.match(mainSource, /const hasSingleInstanceLock = app\.requestSingleInstanceLock\(\);/);
   assert.match(mainSource, /app\.on\('second-instance'/);
   assert.match(mainSource, /focusRunningInstance\(\)/);
-  assert.match(mainSource, /\} else \{\s*\/\/[\s\S]*app\.exit\(0\);/);
-  assert.match(mainSource, /if \(!hasSingleInstanceLock\) \{\s*return;\s*\}/);
+  assert.match(mainSource, /if \(!hasSingleInstanceLock\) \{\s*\/\/[\s\S]*app\.quit\(\);\s*\} else \{/);
+  assert.doesNotMatch(mainSource, /app\.exit\(/);
+  const closedHandler = mainSource.slice(
+    mainSource.indexOf("app.on('window-all-closed'"),
+    mainSource.indexOf("app.on('before-quit'"),
+  );
+  assert.doesNotMatch(closedHandler, /app\.quit\(\)/);
   assert.match(
     mainSource,
     /function focusRunningInstance\(\): void \{[\s\S]*showFloatingToolbar\(\);[\s\S]*recorderService\?\.isRecording\(\)[\s\S]*showMainWindow\(\);/,
   );
-  assert.match(mainSource, /app\.whenReady\(\)\.then\(\(\) => \{\s*if \(!hasSingleInstanceLock\) \{\s*return;\s*\}/);
+  assert.match(mainSource, /app\.whenReady\(\)\.then\(\(\) => \{\s*registerMediaProtocol\(\);/);
 }
 
 function withSystemTheme(theme: 'light' | 'dark', run: () => void): void {

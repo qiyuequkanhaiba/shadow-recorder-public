@@ -1441,7 +1441,10 @@ function registerIpc(): void {
 const hasSingleInstanceLock = app.requestSingleInstanceLock();
 let revealMainWindowOnReady = OPEN_MAIN_WINDOW_ON_START;
 
-if (hasSingleInstanceLock) {
+if (!hasSingleInstanceLock) {
+  // Quit only this process. Exiting the process outright also tears down the instance that is already running.
+  app.quit();
+} else {
   app.on('second-instance', () => {
     if (!app.isReady()) {
       revealMainWindowOnReady = true;
@@ -1449,51 +1452,45 @@ if (hasSingleInstanceLock) {
     }
     focusRunningInstance();
   });
-} else {
-  // A second launch must not create another tray, toolbar, or recorder.
-  app.exit(0);
-}
 
-app.whenReady().then(() => {
-  if (!hasSingleInstanceLock) {
-    return;
-  }
-  registerMediaProtocol();
-  registerIpc();
-  screen.on('display-metrics-changed', () => {
-    refreshFloatingToolbarForDisplayMetrics();
-  });
-  createTray();
-  registerAppShortcuts();
-  if (revealMainWindowOnReady) {
-    setTimeout(() => {
-      showMainWindow();
-    }, 1200);
-  }
-});
-
-app.on('activate', () => {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    showMainWindow();
-    return;
-  }
-  showFloatingToolbar();
-});
-
-app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') {
-    app.quit();
-  }
-});
-
-app.on('before-quit', () => {
-  appQuitting = true;
-  globalShortcut.unregisterAll();
-  if (recorderService?.isRecording()) {
-    try {
-      recorderService.stop();
-    } catch (error) {
-      console.error('[quit] failed to stop recording', error);
+  app.whenReady().then(() => {
+    registerMediaProtocol();
+    registerIpc();
+    screen.on('display-metrics-changed', () => {
+      refreshFloatingToolbarForDisplayMetrics();
+    });
+    createTray();
+    registerAppShortcuts();
+    if (revealMainWindowOnReady) {
+      setTimeout(() => {
+        showMainWindow();
+      }, 1200);
     }
-  }
-});
+  });
+
+  app.on('activate', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      showMainWindow();
+      return;
+    }
+    showFloatingToolbar();
+  });
+
+  app.on('window-all-closed', () => {
+    // The tray, shortcuts, and optional toolbar stay up after the main window
+    // closes. Quitting here ended the process when a second shortcut launch
+    // had made the main window the only BrowserWindow.
+  });
+
+  app.on('before-quit', () => {
+    appQuitting = true;
+    globalShortcut.unregisterAll();
+    if (recorderService?.isRecording()) {
+      try {
+        recorderService.stop();
+      } catch (error) {
+        console.error('[quit] failed to stop recording', error);
+      }
+    }
+  });
+}

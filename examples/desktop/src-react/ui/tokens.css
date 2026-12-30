@@ -121,6 +121,9 @@
   --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.56);
 
   /* Timeline & Stage Tracks */
+  --track-rail-bg: rgba(148, 163, 184, 0.16);
+  --track-rail-border: rgba(148, 163, 184, 0.24);
+  --track-played-bg: rgba(59, 130, 246, 0.36);
   --track-video-bg: rgba(59, 130, 246, 0.2);
   --track-video-border: rgba(59, 130, 246, 0.48);
   --track-selection-bg: rgba(59, 130, 246, 0.18);
@@ -135,11 +138,11 @@
   --bg-app: #f4f6f9;
   --bg-canvas: #eef1f6;
   --bg-surface-1: #ffffff;
-  --bg-surface-2: #f8fafc;
-  --bg-surface-3: #f1f5f9;
+  --bg-surface-2: #f1f5f9;
+  --bg-surface-3: #e2e8f0;
   --bg-elevated: #ffffff;
   --bg-overlay: rgba(15, 23, 42, 0.45);
-  --bg-glass: rgba(255, 255, 255, 0.9);
+  --bg-glass: rgba(255, 255, 255, 0.94);
   --bg-video: #090b10;
 
   /* Controls (Light) */
@@ -172,7 +175,7 @@
   --accent-default: #2563eb;
   --accent-hover: #1d4ed8;
   --accent-active: #1e40af;
-  --accent-subtle: rgba(37, 99, 235, 0.1);
+  --accent-subtle: rgba(37, 99, 235, 0.14);
   --accent-border: rgba(37, 99, 235, 0.36);
   --focus-ring: rgba(37, 99, 235, 0.28);
 
@@ -200,9 +203,12 @@
   --shadow-lg: 0 12px 32px rgba(15, 23, 42, 0.18);
 
   /* Timeline & Stage Tracks */
-  --track-video-bg: rgba(37, 99, 235, 0.14);
+  --track-rail-bg: rgba(15, 23, 42, 0.1);
+  --track-rail-border: rgba(15, 23, 42, 0.16);
+  --track-played-bg: rgba(37, 99, 235, 0.28);
+  --track-video-bg: rgba(37, 99, 235, 0.18);
   --track-video-border: rgba(37, 99, 235, 0.42);
-  --track-selection-bg: rgba(37, 99, 235, 0.14);
+  --track-selection-bg: rgba(37, 99, 235, 0.22);
   --track-selection-border: #2563eb;
   --track-playhead: #0f172a;
 }

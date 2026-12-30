@@ -8,9 +8,11 @@ export function createScreenshotOverlayHtml(): string {
   <style>
 ${OVERLAY_THEME_CSS}
     html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; cursor: crosshair; user-select: none; -webkit-user-select: none; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; }
-    #dim { position: fixed; inset: 0; background: var(--bg-overlay, rgba(2, 6, 23, 0.42)); pointer-events: none; }
+    #dim { position: fixed; inset: 0; background: rgba(15, 23, 42, 0.28); pointer-events: none; }
     #dim[hidden] { display: none; }
-    #box { position: fixed; display: none; border: 1.5px solid #fff; box-shadow: 0 0 0 100vmax var(--bg-overlay, rgba(2, 6, 23, 0.42)), 0 0 0 1px var(--accent-default, rgba(14, 165, 233, 0.88)); box-sizing: border-box; }
+    #start-hint { position: fixed; left: 50%; top: 18px; transform: translateX(-50%); z-index: 20; pointer-events: none; padding: 6px 14px; border-radius: 999px; background: rgba(15, 23, 42, 0.86); color: #f8fafc; border: 1px solid rgba(255, 255, 255, 0.16); font: 500 12px/1.4 sans-serif; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.32); white-space: nowrap; }
+    #start-hint[hidden] { display: none; }
+    #box { position: fixed; display: none; border: 1.5px solid #fff; box-shadow: 0 0 0 100vmax rgba(15, 23, 42, 0.28), 0 0 0 1px var(--accent-default, rgba(14, 165, 233, 0.88)); box-sizing: border-box; }
     #box.is-adjusting { cursor: move; }
     #draw { display: none; width: 100%; height: 100%; touch-action: none; -webkit-user-drag: none; }
     #size { position: absolute; left: 0; bottom: calc(100% + 6px); padding: 2px 7px; border-radius: 6px; color: var(--text-primary, #fff); background: var(--bg-glass, rgba(15, 23, 42, 0.86)); font: 600 11px/1.4 monospace; letter-spacing: 0.02em; pointer-events: none; white-space: nowrap; }
@@ -52,6 +54,7 @@ ${OVERLAY_THEME_CSS}
 </head>
 <body>
   <div id="dim"></div>
+  <div id="start-hint">拖拽框选 · 单击识别窗口 · C 复制色值 · 右键 / Esc 取消</div>
   <div id="box" role="img" aria-label="截图选区">
     <canvas id="draw"></canvas>
     <div id="size" hidden></div>
@@ -114,6 +117,7 @@ ${OVERLAY_THEME_CSS}
   <script>
     const api = window.screenshotOverlay;
     const dim = document.getElementById('dim');
+    const startHint = document.getElementById('start-hint');
     const box = document.getElementById('box');
     const hint = document.getElementById('hint');
     const chrome = document.getElementById('chrome');
@@ -291,12 +295,18 @@ ${OVERLAY_THEME_CSS}
       }
     }
 
+    function syncStartHint() {
+      if (!startHint) return;
+      startHint.hidden = Boolean(frozen || adjusting || drag || !chrome.hidden);
+    }
+
     function paint(rect) {
       if (!rect) {
         box.style.display = 'none';
         box.classList.remove('is-adjusting');
         dim.hidden = false;
         size.hidden = true;
+        syncStartHint();
         return;
       }
       dim.hidden = true;
@@ -314,6 +324,7 @@ ${OVERLAY_THEME_CSS}
         size.textContent = Math.round(rect.width * dpr) + ' × ' + Math.round(rect.height * dpr);
       }
       cachedCanvasRect = null;
+      syncStartHint();
       placeChrome();
     }
 
@@ -513,7 +524,7 @@ ${OVERLAY_THEME_CSS}
         return { x: item.x - r, y: item.y - r, w: r * 2, h: r * 2 };
       }
       if (item.type === 'text') {
-        const lines = String(item.text || '').split('\n');
+        const lines = String(item.text || '').split('\\n');
         const fontPx = Math.max(15, Math.round(15 * (Math.max(1, canvas.width / Math.max(1, getCanvasRect().width))) * (SIZE_MULT[item.sizeKey || sizeKey] || 1)));
         const maxLen = lines.reduce((m, l) => Math.max(m, l.length), 2);
         return { x: item.x - 4, y: item.y - 4, w: maxLen * fontPx * 0.72 + 16, h: lines.length * fontPx * 1.4 + 12 };
@@ -594,7 +605,7 @@ ${OVERLAY_THEME_CSS}
       } else if (item.type === 'text') {
         const displayScale = Math.max(1, canvas.width / Math.max(1, getCanvasRect().width));
         const fontPx = Math.max(15, Math.round(15 * displayScale * (SIZE_MULT[item.sizeKey || sizeKey] || 1)));
-        const lines = String(item.text || '').split('\n');
+        const lines = String(item.text || '').split('\\n');
         g.font = '600 ' + fontPx + 'px sans-serif';
         g.textBaseline = 'top';
         const lineH = fontPx * 1.38;
@@ -1128,7 +1139,14 @@ ${OVERLAY_THEME_CSS}
       freeDrag = false;
       remoteHold = false;
       chrome.hidden = true;
+      syncStartHint();
       if (api.dragStart) void api.dragStart(event.clientX, event.clientY);
+    });
+
+    window.addEventListener('pointerenter', (event) => {
+      if (!frozen && !adjusting && !drag && !remoteHold) {
+        void refreshHover(event.clientX, event.clientY);
+      }
     });
 
     function processMouseMove(event) {
@@ -1652,8 +1670,8 @@ export function createPinHtml(id: string, imageName: string): string {
 }
 
 export function createTextPinHtml(id: string, text: string): string {
-  const pinId = JSON.stringify(id);
-  const safeText = JSON.stringify(text);
+  const pinId = JSON.stringify(id).replace(/</g, '\\u003c');
+  const safeText = JSON.stringify(text).replace(/</g, '\\u003c');
   return `<!doctype html>
 <html lang="zh-CN">
 <head>

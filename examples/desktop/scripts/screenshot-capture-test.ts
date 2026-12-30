@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 
 import {
   RecorderConfigSchema,
@@ -34,6 +35,7 @@ import {
   type DisplayGeometry,
 } from '../src-electron/screenshot-capture';
 import {
+  createCountdownHtml,
   createPinHtml,
   createScreenshotOverlayHtml,
   createTextPinHtml,
@@ -647,6 +649,20 @@ function run(): void {
   assert.match(session, /restoreAllPinnedClickThrough/);
   assert.match(session, /reqcase:screenshot:reset-adjust/);
   assert.match(session, /entry\.backdropImage\.crop/);
+
+  // Generated HTML script syntax & light-scrim UX contracts
+  for (const [label, doc] of [
+    ['overlay', html],
+    ['countdown', createCountdownHtml()],
+    ['pin', pin],
+    ['text-pin', textPin],
+  ] as const) {
+    const match = doc.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(match && match[1], `${label} HTML must include inline script`);
+    new vm.Script(match[1], { filename: `${label}.js` });
+  }
+  assert.match(html, /id="start-hint"/);
+  assert.doesNotMatch(html, /#dim\s*\{[^}]*var\(--bg-overlay/);
 
   console.log('[screenshot-capture-test] PASS');
 }

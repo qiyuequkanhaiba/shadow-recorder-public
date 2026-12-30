@@ -43,11 +43,11 @@ export const OVERLAY_THEME_DARK = `
 export const OVERLAY_THEME_LIGHT = `
     --bg-canvas: #eef1f6;
     --bg-surface-1: #ffffff;
-    --bg-surface-2: #f8fafc;
-    --bg-surface-3: #f1f5f9;
+    --bg-surface-2: #f1f5f9;
+    --bg-surface-3: #e2e8f0;
     --bg-elevated: #ffffff;
     --bg-overlay: rgba(15, 23, 42, 0.45);
-    --bg-glass: rgba(255, 255, 255, 0.9);
+    --bg-glass: rgba(255, 255, 255, 0.94);
     --border-subtle: #e2e8f0;
     --border-default: #cbd5e1;
     --border-strong: #94a3b8;
@@ -61,7 +61,7 @@ export const OVERLAY_THEME_LIGHT = `
     --accent-default: #2563eb;
     --accent-hover: #1d4ed8;
     --accent-active: #1e40af;
-    --accent-subtle: rgba(37, 99, 235, 0.1);
+    --accent-subtle: rgba(37, 99, 235, 0.14);
     --status-ok: #16a34a;
     --status-ok-bg: rgba(22, 163, 74, 0.1);
     --status-ok-border: rgba(22, 163, 74, 0.35);

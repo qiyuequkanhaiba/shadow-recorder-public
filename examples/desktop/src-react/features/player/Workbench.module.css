@@ -18,7 +18,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: var(--space-4) var(--space-8) 84px;
+  padding: var(--space-2) var(--space-3) 74px;
   background: var(--bg-canvas);
   overflow: hidden;
 }
@@ -27,9 +27,9 @@
   position: relative;
   width: 100%;
   height: 100%;
-  max-width: min(100%, calc((100vh - 168px) * 16 / 9));
-  aspect-ratio: 16 / 9;
-  border-radius: 14px;
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 12px;
   background: var(--bg-surface-1);
   border: 1px solid var(--border-subtle);
   box-shadow: var(--shadow-lg);
@@ -89,10 +89,11 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  border: 1px solid var(--border-on-glass);
+  border: 1px solid var(--border-default);
   border-radius: var(--radius-sm);
   background: var(--bg-glass);
   color: var(--text-primary);
+  box-shadow: var(--shadow-sm);
   cursor: pointer;
   opacity: 0;
   transition: opacity var(--duration-fast) var(--ease-standard);
@@ -124,8 +125,9 @@
   padding: 0 8px;
   border-radius: var(--radius-full);
   background: var(--bg-glass);
-  border: 1px solid var(--border-subtle);
+  border: 1px solid var(--border-default);
   color: var(--text-secondary);
+  box-shadow: var(--shadow-sm);
   font-size: var(--text-xs);
   cursor: pointer;
   backdrop-filter: blur(12px);
@@ -591,7 +593,7 @@
 .floatingPill {
   pointer-events: auto;
   width: 100%;
-  max-width: 760px;
+  max-width: min(860px, 100%);
   height: 48px;
   padding: 0 10px;
   border-radius: 16px;
@@ -642,11 +644,23 @@
   min-width: 120px;
   height: 24px;
   border-radius: var(--radius-full);
-  background: var(--bg-surface-2);
+  background: var(--track-rail-bg);
+  border: 1px solid var(--track-rail-border);
   position: relative;
   cursor: crosshair;
   user-select: none;
   touch-action: none;
+}
+
+.ribbonPlayed {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  border-radius: var(--radius-full);
+  background: var(--track-played-bg);
+  pointer-events: none;
+  z-index: 0;
 }
 
 .ribbonHoverTooltip {
@@ -733,6 +747,7 @@
   border: none;
   border-radius: var(--radius-full);
   background: var(--accent-hover);
+  box-shadow: 0 0 0 1.5px var(--bg-surface-1);
   transform: translate(-50%, -50%);
   cursor: pointer;
   z-index: 3;

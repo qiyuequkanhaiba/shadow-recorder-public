@@ -16,7 +16,7 @@
 
 .floatingDock {
   width: 100%;
-  max-width: 760px;
+  max-width: min(860px, 100%);
   height: 138px;
   min-height: 138px;
   border: 1px solid var(--border-default);

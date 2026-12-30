@@ -334,6 +334,14 @@ export function WorkbenchTransportDock(props: WorkbenchTransportDockProps) {
         onPointerLeave={() => setHoverTime(null)}
         title="点击跳转 · 拖拽选择导出区间 · 圆点为操作步骤 · 橙条为缺陷窗口"
       >
+        {props.hasSegments && props.totalDurationMs > 0 ? (
+          <div
+            className={styles.ribbonPlayed}
+            style={{ width: `${clampNumber(props.playbackProgressPct, 0, 100)}%` }}
+            aria-hidden="true"
+          />
+        ) : null}
+
         {hoverTime && props.hasSegments && props.totalDurationMs > 0 ? (
           <div className={styles.ribbonHoverTooltip} style={{ left: `${hoverTime.pct}%` }} aria-hidden="true">
             {formatClock(hoverTime.timeMs)}

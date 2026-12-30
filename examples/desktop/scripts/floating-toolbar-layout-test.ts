@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import vm from 'node:vm';
 
 import { createFloatingToolbarHtml } from '../src-electron/floating-toolbar';
 import { createScreenshotOverlayHtml } from '../src-electron/screenshot-overlay-html';
@@ -1170,6 +1171,9 @@ function run(): void {
   testPhase3StudioAndFloatingToolbarUiPolish();
   testScreenshotAnnotationColorsAreUnchanged();
   testFloatingToolbarLightThemeUsesLightInkOnDarkGlass();
+  const toolbarScriptMatch = createFloatingToolbarHtml({ initialCollapsed: false, uiScale: 1 }).match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(toolbarScriptMatch && toolbarScriptMatch[1], 'floating toolbar HTML must include inline script');
+  new vm.Script(toolbarScriptMatch[1], { filename: 'floating-toolbar.js' });
   console.log('[floating-toolbar-layout-test] PASS');
 }
 

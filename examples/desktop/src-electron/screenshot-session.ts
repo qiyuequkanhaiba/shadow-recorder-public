@@ -1048,6 +1048,11 @@ export async function beginAreaScreenshot(
   const focused = opened.entries.find((entry) => entry.displayId === nearest.id) ?? opened.entries[0];
   if (focused && !focused.window.isDestroyed()) {
     focused.window.focus();
+    focused.window.webContents.once('did-finish-load', () => {
+      if (!focused.window.isDestroyed()) {
+        focused.window.focus();
+      }
+    });
   }
   logAreaOverlayDiagnostics(
     opened.entries.map((entry) => entry.window),

@@ -9,13 +9,19 @@ import {
 } from '../src-electron/modules/reqcase-shadow-recorder/ipc-validators';
 import {
   acceleratorFromKeyboardEvent,
+  adjustSelectionRect,
   annotationFrameOnDisplay,
   canAssignScreenshotShortcut,
   chooseAnnotationDisplay,
   chooseAreaSelection,
+  clampBoundsToWorkArea,
+  clampPinOpacity,
+  computeNextStepNumber,
+  computeScaledPinBounds,
   formatScreenshotAccelerator,
   localDipSegmentOnDisplay,
   normalizeScreenshotDelaySeconds,
+  nudgeSelectionRect,
   parseSelectionRect,
   physicalRectFromDipCorners,
   physicalSelectionOnDisplay,
@@ -27,7 +33,11 @@ import {
   unionDisplayBounds,
   type DisplayGeometry,
 } from '../src-electron/screenshot-capture';
-import { createPinHtml, createScreenshotOverlayHtml } from '../src-electron/screenshot-overlay-html';
+import {
+  createPinHtml,
+  createScreenshotOverlayHtml,
+  createTextPinHtml,
+} from '../src-electron/screenshot-overlay-html';
 
 const desktopRoot = path.resolve(__dirname, '..');
 
@@ -501,6 +511,142 @@ function run(): void {
   assert.equal(parsed.shortcutCaptureArea, 'CommandOrControl+Shift+A');
   assert.ok(RecorderConfigSchema.shape.shortcutCapturePin);
   assert.ok(RecorderConfigSchema.shape.screenshotDelaySeconds);
+
+  // Plan A pure helpers
+  assert.equal(clampPinOpacity(1, 120), 0.9);
+  assert.equal(clampPinOpacity(0.25, 120), 0.2);
+  assert.equal(clampPinOpacity(0.95, -120), 1);
+  assert.deepEqual(
+    nudgeSelectionRect({ x: 10, y: 10, width: 100, height: 80 }, -20, 5, { width: 120, height: 100 }),
+    { x: 0, y: 15, width: 100, height: 80 },
+  );
+  assert.deepEqual(
+    adjustSelectionRect(
+      { x: 20, y: 20, width: 100, height: 60 },
+      { kind: 'se', dx: 20, dy: 10, lockSquare: true },
+      { width: 500, height: 500 },
+    ),
+    { x: 20, y: 20, width: 120, height: 120 },
+  );
+  assert.deepEqual(
+    adjustSelectionRect(
+      { x: 20, y: 20, width: 100, height: 60 },
+      { kind: 'move', dx: 500, dy: 500 },
+      { width: 200, height: 150 },
+    ),
+    { x: 100, y: 90, width: 100, height: 60 },
+  );
+  assert.equal(
+    computeNextStepNumber([{ type: 'rect' }, { type: 'step' }, { type: 'arrow' }, { type: 'step' }]),
+    3,
+  );
+  assert.equal(computeNextStepNumber([{ type: 'rect' }]), 1);
+
+  // Plan A overlay contracts: handles, save button, vector tools, color copy
+  assert.match(html, /data-handle="nw"/);
+  assert.match(html, /data-handle="se"/);
+  assert.match(html, /id="save"/);
+  assert.match(html, /荧光笔/);
+  assert.match(html, /聚光灯/);
+  assert.match(html, /模糊/);
+  assert.match(html, /选择\/移动/);
+  assert.match(html, /api\.onBackdrop/);
+  assert.match(html, /api\.copyColor/);
+  assert.match(html, /<textarea id="editor"/);
+  assert.match(html, /function renderAll/);
+
+  // Plan A pin & text-pin contracts
+  assert.match(pin, /setPinOpacity/);
+  assert.match(pin, /rotatePin/);
+  assert.match(pin, /togglePinFold/);
+  assert.match(pin, /annotatePin/);
+  assert.match(pin, /继续标注/);
+  assert.match(pin, /旋转 90°/);
+  assert.match(pin, /折叠 \/ 展开/);
+
+  const textPin = createTextPinHtml('note-1', '<script>alert(1)</script>Hello');
+  assert.match(textPin, /note\.textContent = /);
+  assert.doesNotMatch(textPin, /<pre id="note"><script>/);
+  assert.match(textPin, /copyTextPin/);
+  assert.match(textPin, /saveTextPin/);
+
+  // Plan A IPC channels
+  assert.match(ipc, /reqcase:screenshot:copy-color/);
+  assert.match(ipc, /reqcase:screenshot:repeat-last/);
+  assert.match(ipc, /reqcase:screenshot:copy-history/);
+  assert.match(ipc, /reqcase:screenshot:delete-history/);
+  assert.match(ipc, /reqcase:screenshot:annotate-history/);
+  assert.match(ipc, /reqcase:screenshot:annotate-pin/);
+  assert.match(ipc, /reqcase:screenshot:pin-opacity/);
+  assert.match(ipc, /reqcase:screenshot:pin-rotate/);
+  assert.match(ipc, /reqcase:screenshot:pin-fold/);
+  assert.match(ipc, /reqcase:screenshot:copy-text-pin/);
+  assert.match(ipc, /reqcase:screenshot:save-text-pin/);
+
+  // Plan A security check: openTextPin must not call setContentProtection
+  const textPinStart = session.indexOf('function openTextPin');
+  const textPinEnd = session.indexOf('export async function copyPinnedScreenshot');
+  assert.ok(textPinStart >= 0 && textPinEnd > textPinStart);
+  assert.doesNotMatch(session.slice(textPinStart, textPinEnd), /setContentProtection|showExcludedFromCapture/);
+
+  // P0/P1 CR polish contracts: fast canvas layer cache, Shift constraints, snapshot undo, async showFrozen, text-pin drag bar
+  assert.match(html, /const committedCanvas = document\.createElement\('canvas'\)/);
+  assert.match(html, /willReadFrequently:\s*true/);
+  assert.match(html, /function constrainEndPoint/);
+  assert.match(html, /let undoStack = \[\]/);
+  assert.match(html, /snapshotForUndo\(\);\s*annotations\.splice\(selectedIndex, 1\)/);
+  assert.match(html, /return await showFrozen\(result\)/);
+  assert.match(html, /api\.onResetAdjust/);
+  assert.match(html, /requestAnimationFrame\(\(\) => \{\s*moveRafId = null;/);
+  assert.match(textPin, /id="bar"/);
+  assert.match(textPin, /bar\.contains\(event\.target\)/);
+  assert.match(textPin, /window\.getSelection/);
+
+  // Rotated pin scaling & folded-pin guard & workArea clamping
+  const landscapeHome = { width: 400, height: 200 };
+  const rotatedZoom = computeScaledPinBounds({
+    home: landscapeHome,
+    bounds: { x: 100, y: 100, width: 200, height: 400 },
+    rotation: 90,
+    deltaY: -120,
+    screenX: 200,
+    screenY: 300,
+    folded: false,
+  });
+  assert.ok(rotatedZoom);
+  assert.equal(rotatedZoom.width, 220);
+  assert.equal(rotatedZoom.height, 440);
+  assert.equal(
+    computeScaledPinBounds({
+      home: landscapeHome,
+      bounds: { x: 100, y: 100, width: 72, height: 72 },
+      rotation: 0,
+      deltaY: -120,
+      screenX: 136,
+      screenY: 136,
+      folded: true,
+    }),
+    null,
+  );
+  assert.deepEqual(
+    clampBoundsToWorkArea(
+      { x: 1850, y: -20, width: 200, height: 400 },
+      { x: 0, y: 0, width: 1920, height: 1080 },
+    ),
+    { x: 1720, y: 0, width: 200, height: 400 },
+  );
+
+  // Main process & session smoothness contracts
+  const mainSource = read('src-electron/main.ts');
+  assert.match(mainSource, /from 'node:fs\/promises'/);
+  assert.match(mainSource, /await stat\(resolvedPath\)/);
+  assert.match(mainSource, /恢复贴图交互/);
+  assert.match(mainSource, /导出诊断包/);
+  assert.doesNotMatch(mainSource, /Export diagnostics bundle/);
+  assert.match(session, /historyThumbCache/);
+  assert.match(session, /restoreAllPinnedClickThrough/);
+  assert.match(session, /reqcase:screenshot:reset-adjust/);
+  assert.match(session, /entry\.backdropImage\.crop/);
 
   console.log('[screenshot-capture-test] PASS');
 }

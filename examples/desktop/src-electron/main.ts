@@ -1,5 +1,6 @@
 import path from 'node:path';
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 
 import {
@@ -49,6 +50,11 @@ import {
   type FloatingToolbarVisualState,
 } from './floating-toolbar-layout';
 import { protectFloatingToolbarSurface } from './native-binding';
+import {
+  bindPinClickThroughChange,
+  hasClickThroughPins,
+  restoreAllPinnedClickThrough,
+} from './screenshot-session';
 import {
   mainWindowBackgroundFor,
   nativeThemeSourceFor,
@@ -332,11 +338,16 @@ function registerMediaProtocol(): void {
       if (!allowed) {
         return new Response('Forbidden media path', { status: 403 });
       }
-      if (!existsSync(resolvedPath)) {
-        return new Response('Media not found', { status: 404 });
+      let fileStat;
+      try {
+        fileStat = await stat(resolvedPath);
+      } catch (err) {
+        const code = (err as NodeJS.ErrnoException)?.code;
+        if (code === 'ENOENT' || code === 'ENOTDIR') {
+          return new Response('Media not found', { status: 404 });
+        }
+        throw err;
       }
-
-      const fileStat = statSync(resolvedPath);
       if (!fileStat.isFile()) {
         return new Response('Media is not a file', { status: 400 });
       }
@@ -1115,9 +1126,16 @@ function refreshTrayMenu(): void {
           showFloatingToolbar();
         },
       },
+      {
+        label: '恢复贴图交互',
+        enabled: hasClickThroughPins(),
+        click: () => {
+          restoreAllPinnedClickThrough();
+        },
+      },
       { type: 'separator' },
       {
-        label: 'Export diagnostics bundle',
+        label: '导出诊断包',
         click: () => {
           void exportDiagnosticsFromTray();
         },
@@ -1387,6 +1405,9 @@ function createTray(): void {
 
   tray = new Tray(image);
   tray.setToolTip('影子录制器');
+  bindPinClickThroughChange(() => {
+    refreshTrayMenu();
+  });
   refreshTrayMenu();
 
   tray.on('double-click', () => {

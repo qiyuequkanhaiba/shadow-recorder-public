@@ -492,9 +492,13 @@ fn encode_png_from_bgra(bgra: &[u8], width: u32, height: u32) -> Result<Vec<u8>,
         rgba.extend_from_slice(&[pixel[2], pixel[1], pixel[0], 255]);
     }
     let mut png = Vec::new();
-    PngEncoder::new(Cursor::new(&mut png))
-        .write_image(&rgba, width, height, image::ExtendedColorType::Rgba8)
-        .map_err(|err| err.to_string())?;
+    PngEncoder::new_with_quality(
+        Cursor::new(&mut png),
+        image::codecs::png::CompressionType::Fast,
+        image::codecs::png::FilterType::Sub,
+    )
+    .write_image(&rgba, width, height, image::ExtendedColorType::Rgba8)
+    .map_err(|err| err.to_string())?;
     Ok(png)
 }
 

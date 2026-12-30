@@ -38,6 +38,8 @@ export function useVideoElementController(
   input?: UseVideoElementControllerInput,
 ): UseVideoElementControllerResult {
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const onEndedRef = useRef(input?.onEnded);
+  onEndedRef.current = input?.onEnded;
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTimeMs, setCurrentTimeMs] = useState(0);
   const [durationMs, setDurationMs] = useState(0);
@@ -88,8 +90,8 @@ export function useVideoElementController(
 
   const handleEnded = useCallback(() => {
     setIsPlaying(false);
-    input?.onEnded?.();
-  }, [input]);
+    onEndedRef.current?.();
+  }, []);
 
   const play = useCallback(async () => {
     const video = videoRef.current;

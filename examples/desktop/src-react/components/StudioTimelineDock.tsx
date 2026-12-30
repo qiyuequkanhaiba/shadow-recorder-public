@@ -35,7 +35,9 @@ export type StudioTimelineDockProps = {
   continuousSegments: ContinuousPlaybackSegment[];
   totalDurationMs: number;
   globalPlaybackMs: number;
-  onSeek: (timeMs: number) => void;
+  onSeek: (timeMs: number, options?: { throttleVideo?: boolean }) => void;
+  onScrubStart?: () => void;
+  onScrubEnd?: () => void;
   timelineEvents: TestSessionTimelineEvent[];
   playbackFocus?: TestSessionPlaybackFocus | null;
   onPlaybackFocusChange?: (focus: TestSessionPlaybackFocus | null) => void;
@@ -69,6 +71,8 @@ export function StudioTimelineDock(props: StudioTimelineDockProps) {
     totalDurationMs,
     globalPlaybackMs,
     onSeek,
+    onScrubStart,
+    onScrubEnd,
     timelineEvents,
     onPlaybackFocusChange,
     preWindowSeconds,
@@ -102,6 +106,15 @@ export function StudioTimelineDock(props: StudioTimelineDockProps) {
   const playheadRafRef = useRef<number | null>(null);
   const [containerClientWidth, setContainerClientWidth] = useState(800);
   const [hoverTime, setHoverTime] = useState<{ timeMs: number; pct: number } | null>(null);
+  const hoverRafRef = useRef<number | null>(null);
+  const pendingHoverRef = useRef<{ timeMs: number; pct: number } | null>(null);
+
+  useEffect(() => () => {
+    if (hoverRafRef.current !== null) {
+      window.cancelAnimationFrame(hoverRafRef.current);
+      hoverRafRef.current = null;
+    }
+  }, []);
 
   // Measure actual container width to avoid hardcoded 800px
   useEffect(() => {
@@ -197,11 +210,21 @@ export function StudioTimelineDock(props: StudioTimelineDockProps) {
 
   const handleTrackPointerMove = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
     if (playableCanvasRef.current && totalDurationMs > 0) {
-      const hoverMs = clientXToPlaybackMs(playableCanvasRef.current, event.clientX, totalDurationMs);
-      setHoverTime({
+      const hoverMs = Math.round(clientXToPlaybackMs(playableCanvasRef.current, event.clientX, totalDurationMs));
+      pendingHoverRef.current = {
         timeMs: hoverMs,
         pct: clampNumber((hoverMs / totalDurationMs) * 100, 0, 100),
-      });
+      };
+      if (hoverRafRef.current === null) {
+        hoverRafRef.current = window.requestAnimationFrame(() => {
+          hoverRafRef.current = null;
+          const next = pendingHoverRef.current;
+          pendingHoverRef.current = null;
+          if (next) {
+            setHoverTime((prev) => (prev && prev.timeMs === next.timeMs ? prev : next));
+          }
+        });
+      }
     }
     if (marqueeStartMsRef.current === null || marqueeStartXRef.current === null || !playableCanvasRef.current || totalDurationMs <= 0) {
       return;
@@ -358,7 +381,14 @@ export function StudioTimelineDock(props: StudioTimelineDockProps) {
             onPointerMove={handleTrackPointerMove}
             onPointerUp={handleTrackPointerUp}
             onPointerCancel={handleTrackPointerCancel}
-            onPointerLeave={() => setHoverTime(null)}
+            onPointerLeave={() => {
+              if (hoverRafRef.current !== null) {
+                window.cancelAnimationFrame(hoverRafRef.current);
+                hoverRafRef.current = null;
+              }
+              pendingHoverRef.current = null;
+              setHoverTime(null);
+            }}
           >
             {/* The 0%–100% Playable Time Canvas */}
             <div
@@ -379,6 +409,8 @@ export function StudioTimelineDock(props: StudioTimelineDockProps) {
                   canvasRef={playableCanvasRef}
                   onSelectionChange={onSelectionChange}
                   onSeek={onSeek}
+                  onScrubStart={onScrubStart}
+                  onScrubEnd={onScrubEnd}
                 />
               ) : null}
 

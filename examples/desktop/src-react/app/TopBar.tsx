@@ -4,17 +4,21 @@ import clsx from 'clsx';
 import {
   Camera,
   ChevronDown,
+  Copy,
   FolderOpen,
   HardDrive,
   MonitorUp,
   Moon,
   Pause,
+  Pencil,
   Pin,
   Play,
+  RotateCcw,
   Scissors,
   Settings,
   Square,
   Sun,
+  Trash2,
 } from 'lucide-react';
 
 import { Button, IconButton } from '../ui';
@@ -305,6 +309,20 @@ export function TopBar({
                 className={styles.popoverAction}
                 onClick={() => {
                   setScreenshotMenuOpen(false);
+                  void window.reqcaseShadowRecorder?.repeatLastScreenshot?.().then((res) => {
+                    if (res && !res.ok) setPinNotice(res.message);
+                  });
+                }}
+              >
+                <RotateCcw size={14} aria-hidden="true" />
+                <span>重复上次选区</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={styles.popoverAction}
+                onClick={() => {
+                  setScreenshotMenuOpen(false);
                   void window.reqcaseShadowRecorder?.revealScreenshotHistory?.();
                 }}
               >
@@ -334,25 +352,67 @@ export function TopBar({
                         <span className={styles.popoverHistoryLabel} title={item.filePath}>
                           {fileName} ({item.width}×{item.height})
                         </span>
-                        <button
-                          type="button"
-                          className={styles.popoverPinBtn}
-                          title="置顶到屏幕"
-                          aria-label={`置顶截图 ${fileName}`}
-                          onClick={() => {
-                            void window.reqcaseShadowRecorder
-                              ?.pinScreenshotHistory?.(item.id)
-                              .then((res) => {
-                                setPinNotice(res?.message || '已置顶');
-                              })
-                              .catch(() => {
-                                setPinNotice('置顶失败');
-                              });
-                          }}
-                        >
-                          <Pin size={12} aria-hidden="true" />
-                          <span>置顶</span>
-                        </button>
+                        <div className={styles.popoverHistoryActions}>
+                          <button
+                            type="button"
+                            className={styles.popoverIconBtn}
+                            title="复制截图"
+                            aria-label={`复制截图 ${fileName}`}
+                            onClick={() => {
+                              void window.reqcaseShadowRecorder
+                                ?.copyScreenshotHistory?.(item.id)
+                                .then((res) => setPinNotice(res?.message || '已复制'))
+                                .catch(() => setPinNotice('复制失败'));
+                            }}
+                          >
+                            <Copy size={12} aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.popoverIconBtn}
+                            title="重新标注"
+                            aria-label={`标注截图 ${fileName}`}
+                            onClick={() => {
+                              setScreenshotMenuOpen(false);
+                              void window.reqcaseShadowRecorder?.annotateScreenshotHistory?.(item.id);
+                            }}
+                          >
+                            <Pencil size={12} aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            className={styles.popoverIconBtn}
+                            title="置顶到屏幕"
+                            aria-label={`置顶截图 ${fileName}`}
+                            onClick={() => {
+                              void window.reqcaseShadowRecorder
+                                ?.pinScreenshotHistory?.(item.id)
+                                .then((res) => setPinNotice(res?.message || '已置顶'))
+                                .catch(() => setPinNotice('置顶失败'));
+                            }}
+                          >
+                            <Pin size={12} aria-hidden="true" />
+                          </button>
+                          <button
+                            type="button"
+                            className={clsx(styles.popoverIconBtn, styles.popoverIconBtnDanger)}
+                            title="删除截图"
+                            aria-label={`删除截图 ${fileName}`}
+                            onClick={() => {
+                              void window.reqcaseShadowRecorder
+                                ?.deleteScreenshotHistory?.(item.id)
+                                .then((res) => {
+                                  if (res?.ok) {
+                                    setHistoryItems((prev) => prev.filter((entry) => entry.id !== item.id));
+                                  }
+                                  setPinNotice(res?.message || '已删除');
+                                })
+                                .catch(() => setPinNotice('删除失败'));
+                            }}
+                          >
+                            <Trash2 size={12} aria-hidden="true" />
+                          </button>
+                        </div>
                       </li>
                     );
                   })}

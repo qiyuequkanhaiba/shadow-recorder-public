@@ -136,16 +136,23 @@ export function useRecorderRuntime(input: UseRecorderRuntimeInput): UseRecorderR
         setMetrics((prev) => (metricsEqual(prev, metrics) ? prev : metrics));
       });
     }
+    const unbindSessionsChanged = api.onSessionsChanged?.(() => {
+      if (!disposed) {
+        void sync();
+      }
+    });
+    const hasPush = Boolean(unsubscribeMetrics && unbindSessionsChanged);
 
     void sync();
-    // Health poll is only for recording/paused flags when push covers metrics.
+    // Health poll is relaxed when push channels cover metrics and session transitions.
     const interval = window.setInterval(() => {
       void sync();
-    }, isRecording ? 4500 : 9000);
+    }, isRecording ? (hasPush ? 10_000 : 4500) : (hasPush ? 20_000 : 9000));
 
     return () => {
       disposed = true;
       clearInterval(interval);
+      unbindSessionsChanged?.();
       unsubscribeMetrics?.();
       void api.unsubscribeMetrics?.().catch(() => undefined);
     };

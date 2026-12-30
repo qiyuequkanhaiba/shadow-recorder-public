@@ -231,6 +231,7 @@ export type ReqCaseShadowRecorderRendererApi = {
   onMetrics: (handler: (metrics: ReqCaseShadowRecorderMetrics) => void) => () => void;
   setConfig: (config: ReqCaseShadowRecorderConfig) => Promise<void>;
   beginAreaScreenshot?: () => Promise<void>;
+  repeatLastScreenshot?: () => Promise<{ ok: boolean; message: string }>;
   suspendScreenshotHotkeys?: () => Promise<void>;
   resumeScreenshotHotkeys?: () => Promise<void>;
   listScreenshotHistory?: () => Promise<Array<{
@@ -242,6 +243,9 @@ export type ReqCaseShadowRecorderRendererApi = {
     thumbnailDataUrl?: string;
   }>>;
   pinScreenshotHistory?: (id: string) => Promise<{ ok: boolean; message: string }>;
+  copyScreenshotHistory?: (id: string) => Promise<{ ok: boolean; message: string }>;
+  deleteScreenshotHistory?: (id: string) => Promise<{ ok: boolean; message: string }>;
+  annotateScreenshotHistory?: (id: string) => Promise<{ ok: boolean; message: string }>;
   revealScreenshotHistory?: () => Promise<void>;
   listVisibleWindows?: () => Promise<Array<{ id: string; windowTitle: string; displayId?: string }>>;
   pickPrivacyMaskRegion?: () => Promise<{
@@ -266,7 +270,9 @@ export type ReqCaseShadowRecorderRendererApi = {
   getStepImage?: (stepId: string, variant?: 'thumb' | 'full') => Promise<string | null>;
   getBufferSince: (lastId: string) => Promise<ReqCaseShadowRecorderStep[]>;
   getMetrics: () => Promise<ReqCaseShadowRecorderMetrics>;
-  getRuntimeHealth?: () => Promise<ReqCaseShadowRecorderRuntimeHealth>;
+  getRuntimeHealth?: (options?: {
+    includeResourceUsage?: boolean;
+  }) => Promise<ReqCaseShadowRecorderRuntimeHealth>;
   generateReplaySteps?: (
     input?: ReqCaseShadowRecorderReplayStepGenerateInput,
   ) => Promise<ReqCaseShadowRecorderReplayStepGenerateResult>;
@@ -402,10 +408,14 @@ const api: ReqCaseShadowRecorderRendererApi = {
   },
   setConfig: (config) => ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.setConfig, config),
   beginAreaScreenshot: () => ipcRenderer.invoke('reqcase:screenshot:begin-area'),
+  repeatLastScreenshot: () => ipcRenderer.invoke('reqcase:screenshot:repeat-last'),
   suspendScreenshotHotkeys: () => ipcRenderer.invoke('reqcase:screenshot:suspend-hotkeys'),
   resumeScreenshotHotkeys: () => ipcRenderer.invoke('reqcase:screenshot:resume-hotkeys'),
   listScreenshotHistory: () => ipcRenderer.invoke('reqcase:screenshot:list-history'),
   pinScreenshotHistory: (id: string) => ipcRenderer.invoke('reqcase:screenshot:pin-history', id),
+  copyScreenshotHistory: (id: string) => ipcRenderer.invoke('reqcase:screenshot:copy-history', id),
+  deleteScreenshotHistory: (id: string) => ipcRenderer.invoke('reqcase:screenshot:delete-history', id),
+  annotateScreenshotHistory: (id: string) => ipcRenderer.invoke('reqcase:screenshot:annotate-history', id),
   revealScreenshotHistory: () => ipcRenderer.invoke('reqcase:screenshot:reveal-history'),
   listVisibleWindows: () => ipcRenderer.invoke('reqcase:screenshot:list-visible-windows'),
   pickPrivacyMaskRegion: () => ipcRenderer.invoke('reqcase:screenshot:pick-mask-region'),
@@ -424,7 +434,8 @@ const api: ReqCaseShadowRecorderRendererApi = {
   isPaused: () => ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.isPaused),
   getBufferSince: (lastId) => ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.getBufferSince, lastId),
   getMetrics: () => ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.getMetrics),
-  getRuntimeHealth: () => ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.runtimeHealth),
+  getRuntimeHealth: (options?: { includeResourceUsage?: boolean }) =>
+    ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.runtimeHealth, options),
   generateReplaySteps: (input) =>
     ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.generateReplaySteps, input),
   getSettings: () => ipcRenderer.invoke(REQCASE_SHADOW_RECORDER_CHANNELS.getSettings),
@@ -500,6 +511,8 @@ const remoteSegmentHandlers = new Set<(segment: {
   pixelWidth?: number;
   pixelHeight?: number;
 } | null) => void>();
+const backdropHandlers = new Set<(payload: { pngBase64: string }) => void>();
+const resetAdjustHandlers = new Set<() => void>();
 const showFrozenHandlers = new Set<(result: {
   ok: boolean;
   showHere?: boolean;
@@ -533,6 +546,18 @@ contextBridge.exposeInMainWorld('screenshotOverlay', {
       remoteSegmentHandlers.delete(handler);
     };
   },
+  onBackdrop: (handler: (payload: { pngBase64: string }) => void) => {
+    backdropHandlers.add(handler);
+    return () => {
+      backdropHandlers.delete(handler);
+    };
+  },
+  onResetAdjust: (handler: () => void) => {
+    resetAdjustHandlers.add(handler);
+    return () => {
+      resetAdjustHandlers.delete(handler);
+    };
+  },
   onShowFrozen: (handler: (result: {
     ok: boolean;
     showHere?: boolean;
@@ -556,9 +581,20 @@ contextBridge.exposeInMainWorld('screenshotOverlay', {
   copyFrozen: (pngBase64?: string) => ipcRenderer.invoke('reqcase:screenshot:copy', pngBase64),
   saveFrozen: (pngBase64?: string) => ipcRenderer.invoke('reqcase:screenshot:save', pngBase64),
   pinFrozen: (pngBase64?: string) => ipcRenderer.invoke('reqcase:screenshot:pin', pngBase64),
+  copyColor: (hex: string) => ipcRenderer.invoke('reqcase:screenshot:copy-color', hex),
   closePin: (id: string) => ipcRenderer.invoke('reqcase:screenshot:close-pin', id),
-  copyPin: (id: string) => ipcRenderer.invoke('reqcase:screenshot:copy-pin', id),
-  savePin: (id: string) => ipcRenderer.invoke('reqcase:screenshot:save-pin', id),
+  copyPin: (id: string, overrideBase64?: string) =>
+    ipcRenderer.invoke('reqcase:screenshot:copy-pin', id, overrideBase64),
+  savePin: (id: string, overrideBase64?: string) =>
+    ipcRenderer.invoke('reqcase:screenshot:save-pin', id, overrideBase64),
+  annotatePin: (id: string, overrideBase64?: string) =>
+    ipcRenderer.invoke('reqcase:screenshot:annotate-pin', id, overrideBase64),
+  setPinOpacity: (id: string, deltaY: number) =>
+    ipcRenderer.invoke('reqcase:screenshot:pin-opacity', id, deltaY),
+  rotatePin: (id: string) => ipcRenderer.invoke('reqcase:screenshot:pin-rotate', id),
+  togglePinFold: (id: string) => ipcRenderer.invoke('reqcase:screenshot:pin-fold', id),
+  copyTextPin: (id: string) => ipcRenderer.invoke('reqcase:screenshot:copy-text-pin', id),
+  saveTextPin: (id: string) => ipcRenderer.invoke('reqcase:screenshot:save-text-pin', id),
   onPinRequest: (handler: () => void) => {
     pinRequestHandlers.add(handler);
     return () => {
@@ -587,6 +623,18 @@ ipcRenderer.on('reqcase:screenshot:pin-request', () => {
 ipcRenderer.on('reqcase:screenshot:remote-segment', (_event, segment) => {
   for (const handler of remoteSegmentHandlers) {
     handler(segment ?? null);
+  }
+});
+
+ipcRenderer.on('reqcase:screenshot:backdrop', (_event, payload) => {
+  for (const handler of backdropHandlers) {
+    handler(payload);
+  }
+});
+
+ipcRenderer.on('reqcase:screenshot:reset-adjust', () => {
+  for (const handler of resetAdjustHandlers) {
+    handler();
   }
 });
 

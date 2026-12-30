@@ -609,3 +609,136 @@ export function buildScreenshotPrivacyPayload(config?: {
     masks,
   };
 }
+
+export type SelectionAdjustKind =
+  | 'move'
+  | 'n'
+  | 's'
+  | 'e'
+  | 'w'
+  | 'nw'
+  | 'ne'
+  | 'sw'
+  | 'se';
+
+export function clampPinOpacity(current: number, deltaY: number): number {
+  const base = Number.isFinite(current) ? current : 1;
+  const step = deltaY > 0 ? -0.1 : 0.1;
+  const next = Math.min(1, Math.max(0.2, base + step));
+  return Math.round(next * 100) / 100;
+}
+
+export function nudgeSelectionRect(
+  rect: ScreenshotRect,
+  dx: number,
+  dy: number,
+  bounds: { width: number; height: number },
+): ScreenshotRect {
+  const maxW = Math.max(1, Math.round(bounds.width));
+  const maxH = Math.max(1, Math.round(bounds.height));
+  const width = Math.min(maxW, Math.max(4, Math.round(rect.width)));
+  const height = Math.min(maxH, Math.max(4, Math.round(rect.height)));
+  const x = Math.min(Math.max(0, maxW - width), Math.max(0, Math.round(rect.x + dx)));
+  const y = Math.min(Math.max(0, maxH - height), Math.max(0, Math.round(rect.y + dy)));
+  return { x, y, width, height };
+}
+
+export function adjustSelectionRect(
+  rect: ScreenshotRect,
+  action: { kind: SelectionAdjustKind; dx: number; dy: number; lockSquare?: boolean },
+  bounds: { width: number; height: number },
+): ScreenshotRect {
+  const maxW = Math.max(4, Math.round(bounds.width));
+  const maxH = Math.max(4, Math.round(bounds.height));
+  const minSize = 4;
+  if (action.kind === 'move') {
+    return nudgeSelectionRect(rect, action.dx, action.dy, bounds);
+  }
+  let left = rect.x;
+  let top = rect.y;
+  let right = rect.x + rect.width;
+  let bottom = rect.y + rect.height;
+  const { kind, dx, dy } = action;
+  if (kind.includes('w')) left = Math.max(0, Math.min(right - minSize, left + dx));
+  if (kind.includes('e')) right = Math.min(maxW, Math.max(left + minSize, right + dx));
+  if (kind.includes('n')) top = Math.max(0, Math.min(bottom - minSize, top + dy));
+  if (kind.includes('s')) bottom = Math.min(maxH, Math.max(top + minSize, bottom + dy));
+
+  const isCorner = kind === 'nw' || kind === 'ne' || kind === 'sw' || kind === 'se';
+  if (action.lockSquare && isCorner) {
+    let side = Math.max(minSize, Math.max(right - left, bottom - top));
+    const availW = kind.includes('w') ? right : maxW - left;
+    const availH = kind.includes('n') ? bottom : maxH - top;
+    side = Math.min(side, availW, availH);
+    if (kind.includes('w')) left = right - side;
+    else right = left + side;
+    if (kind.includes('n')) top = bottom - side;
+    else bottom = top + side;
+  }
+
+  return {
+    x: Math.round(left),
+    y: Math.round(top),
+    width: Math.max(minSize, Math.round(right - left)),
+    height: Math.max(minSize, Math.round(bottom - top)),
+  };
+}
+
+export function computeNextStepNumber(items: Array<{ type: string }>): number {
+  let count = 0;
+  for (const item of items) {
+    if (item && item.type === 'step') {
+      count += 1;
+    }
+  }
+  return count + 1;
+}
+
+export function clampBoundsToWorkArea(
+  bounds: ScreenshotRect,
+  workArea: ScreenshotRect,
+): ScreenshotRect {
+  const width = Math.max(1, Math.round(bounds.width));
+  const height = Math.max(1, Math.round(bounds.height));
+  const maxX = workArea.x + Math.max(0, workArea.width - width);
+  const maxY = workArea.y + Math.max(0, workArea.height - height);
+  return {
+    x: Math.min(Math.max(Math.round(bounds.x), workArea.x), maxX),
+    y: Math.min(Math.max(Math.round(bounds.y), workArea.y), maxY),
+    width,
+    height,
+  };
+}
+
+export function computeScaledPinBounds(input: {
+  home: { width: number; height: number };
+  bounds: ScreenshotRect;
+  rotation: number;
+  deltaY: number;
+  screenX: number;
+  screenY: number;
+  folded: boolean;
+}): ScreenshotRect | null {
+  if (input.folded) {
+    return null;
+  }
+  const { home, bounds, deltaY, screenX, screenY } = input;
+  if (![deltaY, screenX, screenY].every((value) => Number.isFinite(value))) {
+    return null;
+  }
+  const normalizedRot = ((Math.round(input.rotation) % 360) + 360) % 360;
+  const swapped = normalizedRot === 90 || normalizedRot === 270;
+  const aspectWidth = Math.max(1, swapped ? home.height : home.width);
+  const aspectHeight = Math.max(1, swapped ? home.width : home.height);
+  const factor = deltaY > 0 ? 0.9 : 1.1;
+  const nextWidth = Math.max(80, Math.min(2400, Math.round(bounds.width * factor)));
+  const nextHeight = Math.max(48, Math.round((nextWidth * aspectHeight) / aspectWidth));
+  const ratioX = bounds.width > 0 ? (screenX - bounds.x) / bounds.width : 0.5;
+  const ratioY = bounds.height > 0 ? (screenY - bounds.y) / bounds.height : 0.5;
+  return {
+    x: Math.round(screenX - ratioX * nextWidth),
+    y: Math.round(screenY - ratioY * nextHeight),
+    width: nextWidth,
+    height: nextHeight,
+  };
+}

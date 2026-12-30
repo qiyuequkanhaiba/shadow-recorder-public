@@ -534,7 +534,20 @@ export function RecorderPlaybackStage(props: RecorderPlaybackStageProps) {
                 continuousSegments={continuousSegments}
                 totalDurationMs={totalDurationMs}
                 globalPlaybackMs={globalPlaybackMs}
-                onSeek={seekToPlaybackTime}
+                onSeek={(timeMs, options) => {
+                  if (blockWhileLiveWriting() || continuousSegments.length === 0) return;
+                  seekToPlaybackTime(timeMs, options);
+                }}
+                onScrubStart={() => {
+                  wasPlayingBeforePlayheadScrubRef.current = playback.isPlaybackRunning;
+                  playback.setIsPlaybackRunning(false);
+                }}
+                onScrubEnd={() => {
+                  if (wasPlayingBeforePlayheadScrubRef.current) {
+                    wasPlayingBeforePlayheadScrubRef.current = false;
+                    playback.setIsPlaybackRunning(true);
+                  }
+                }}
                 timelineEvents={props.timelineEvents ?? []}
                 playbackFocus={props.playbackFocus}
                 onPlaybackFocusChange={props.onPlaybackFocusChange}

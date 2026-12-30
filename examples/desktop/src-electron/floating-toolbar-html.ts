@@ -240,14 +240,16 @@ ${OVERLAY_THEME_CSS}
         position: absolute;
         left: 50%;
         top: 50%;
-        transform: translate(-50%, -50%);
-        width: 100%;
-        height: 100%;
+        width: var(--status-dot-size);
+        height: var(--status-dot-size);
+        transform: translate(-50%, -50%) scale(1);
+        transform-origin: center;
         border-radius: 50%;
         border: 1.5px solid var(--rec);
         --ring-start-opacity: 0.9;
         opacity: 0;
         pointer-events: none;
+        will-change: transform, opacity;
       }
       .island[data-state="recording"] .status-dot::after {
         --ring-start-opacity: 0.9;
@@ -269,12 +271,12 @@ ${OVERLAY_THEME_CSS}
         display: block;
         border-color: var(--idle);
         --ring-start-opacity: 0.38;
-        opacity: 0.38;
-        animation: featheredRingExpand 5.2s cubic-bezier(0.25, 1, 0.5, 1) infinite;
+        opacity: 0.22;
+        animation: none;
       }
       @keyframes featheredRingExpand {
-        0% { width: var(--status-dot-size); height: var(--status-dot-size); opacity: var(--ring-start-opacity); }
-        100% { width: var(--status-ring-size); height: var(--status-ring-size); opacity: 0; }
+        0% { transform: translate(-50%, -50%) scale(1); opacity: var(--ring-start-opacity); }
+        100% { transform: translate(-50%, -50%) scale(2.44); opacity: 0; }
       }
       .capsule-clock-digits,
       .status-time {
@@ -341,25 +343,28 @@ ${OVERLAY_THEME_CSS}
       }
       .waveform-bar {
         flex: 0 0 var(--waveform-bar-width);
-        height: var(--waveform-min-height);
+        height: var(--waveform-max-height);
         border-radius: 2px;
         background: var(--rec);
-        --waveform-pulse-height: var(--waveform-max-height);
+        --waveform-pulse-scale: 1;
+        transform-origin: center;
+        transform: scaleY(0.32);
         animation: waveformPulse 1s ease-in-out infinite alternate;
       }
-      .waveform-bar:nth-child(1) { height: var(--waveform-h1); animation-delay: 0.1s; }
-      .waveform-bar:nth-child(2) { height: var(--waveform-h2); animation-delay: 0.35s; }
-      .waveform-bar:nth-child(3) { height: var(--waveform-h3); animation-delay: 0.2s; }
+      .waveform-bar:nth-child(1) { transform: scaleY(0.45); animation-delay: 0.1s; }
+      .waveform-bar:nth-child(2) { transform: scaleY(0.92); animation-delay: 0.35s; }
+      .waveform-bar:nth-child(3) { transform: scaleY(0.58); animation-delay: 0.2s; }
       .island[data-state="recording"] .waveform-bar { background: var(--rec); }
       .island[data-state="paused"] .waveform-bar {
-        --waveform-pulse-height: calc(8px * var(--ui-scale));
+        --waveform-pulse-scale: 0.58;
         background: var(--pause);
         animation: waveformPulse 1.8s ease-in-out infinite alternate;
       }
       .island[data-state="idle"] .waveform-bar {
-        --waveform-pulse-height: calc(6px * var(--ui-scale));
+        --waveform-pulse-scale: 0.42;
         background: var(--idle);
-        animation: waveformPulse 2.4s ease-in-out infinite alternate;
+        opacity: 0.72;
+        animation: none;
       }
       .island[data-collapsed="false"] .collapsed-waveform {
         max-width: 0;
@@ -367,9 +372,12 @@ ${OVERLAY_THEME_CSS}
         opacity: 0;
         pointer-events: none;
       }
+      .island[data-collapsed="false"] .waveform-bar {
+        animation: none;
+      }
       @keyframes waveformPulse {
-        0% { height: var(--waveform-min-height); opacity: 0.55; }
-        100% { height: var(--waveform-pulse-height); opacity: 1; }
+        0% { transform: scaleY(0.28); opacity: 0.55; }
+        100% { transform: scaleY(var(--waveform-pulse-scale)); opacity: 1; }
       }
       .island[data-collapsed="true"] .capsule-slim-deck,
       .island[data-collapsed="true"] .actions {
@@ -1170,7 +1178,7 @@ ${OVERLAY_THEME_CSS}
             return;
           }
           const [health, toolbarState] = await Promise.all([
-            api.getRuntimeHealth ? api.getRuntimeHealth() : null,
+            api.getRuntimeHealth ? api.getRuntimeHealth({ includeResourceUsage: false }) : null,
             api.getFloatingToolbarState ? api.getFloatingToolbarState() : null,
           ]);
           if (toolbarState && (toolbarState.theme === 'light' || toolbarState.theme === 'dark')) {
@@ -1182,7 +1190,11 @@ ${OVERLAY_THEME_CSS}
           if (!health?.recording) {
             const now = Date.now();
             const stoppedJustNow = wasRecording && !health?.recording;
-            if (stoppedJustNow || now - lastExportCheckAt > 8000) {
+            const shouldScanExport =
+              stoppedJustNow
+              || lastExportCheckAt === 0
+              || (!hasSessionPushUpdates && now - lastExportCheckAt > 8000);
+            if (shouldScanExport) {
               lastExportCheckAt = now;
               await refreshCanExport();
             }
@@ -1626,9 +1638,16 @@ ${OVERLAY_THEME_CSS}
       });
       window.addEventListener('pageshow', reassertGlassSurface);
       // Size is computed from UI state only (no ResizeObserver — avoids growth feedback loops).
+      const hasSessionPushUpdates = typeof api.onSessionsChanged === 'function';
+      if (hasSessionPushUpdates) {
+        api.onSessionsChanged(() => {
+          lastExportCheckAt = 0;
+          void refresh();
+        });
+      }
       void refresh();
       scheduleFitContent(true);
-      window.setInterval(refresh, 4000);
+      window.setInterval(refresh, hasSessionPushUpdates ? 15000 : 4000);
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'visible') {
           reassertGlassSurface();

@@ -14,7 +14,9 @@ export type TimelineSelectionOverlayProps = {
   isLocked: boolean;
   canvasRef: RefObject<HTMLDivElement | null>;
   onSelectionChange?: (selection: Selection | null) => void;
-  onSeek: (timeMs: number) => void;
+  onSeek: (timeMs: number, options?: { throttleVideo?: boolean }) => void;
+  onScrubStart?: () => void;
+  onScrubEnd?: () => void;
 };
 
 /** 导出选区覆盖层：显示时长徽章，左右把手可拖拽微调入点和出点。 */
@@ -25,16 +27,21 @@ export function TimelineSelectionOverlay({
   canvasRef,
   onSelectionChange,
   onSeek,
+  onScrubStart,
+  onScrubEnd,
 }: TimelineSelectionOverlayProps) {
   const draggingHandleRef = useRef<'in' | 'out' | null>(null);
+  const lastSeekMsRef = useRef<number | null>(null);
 
   const handlePointerDownHandle = useCallback((type: 'in' | 'out', event: ReactPointerEvent) => {
     event.stopPropagation();
     event.preventDefault();
     if (isLocked) return;
     draggingHandleRef.current = type;
+    lastSeekMsRef.current = null;
+    onScrubStart?.();
     (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
-  }, [isLocked]);
+  }, [isLocked, onScrubStart]);
 
   const handlePointerMoveHandle = useCallback((event: ReactPointerEvent) => {
     const handleType = draggingHandleRef.current;
@@ -45,23 +52,31 @@ export function TimelineSelectionOverlay({
     const currentOut = Math.max(selection.inPlaybackMs, selection.outPlaybackMs);
     if (handleType === 'in') {
       const nextIn = Math.min(targetMs, currentOut);
+      lastSeekMsRef.current = nextIn;
       onSelectionChange?.({ inPlaybackMs: nextIn, outPlaybackMs: currentOut });
-      onSeek(nextIn);
+      onSeek(nextIn, { throttleVideo: true });
     } else {
       const nextOut = Math.max(targetMs, currentIn);
+      lastSeekMsRef.current = nextOut;
       onSelectionChange?.({ inPlaybackMs: currentIn, outPlaybackMs: nextOut });
-      onSeek(nextOut);
+      onSeek(nextOut, { throttleVideo: true });
     }
-  }, [onSelectionChange, onSeek, selection, totalDurationMs]);
+  }, [canvasRef, onSelectionChange, onSeek, selection, totalDurationMs]);
 
   const handlePointerUpHandle = useCallback((event: ReactPointerEvent) => {
     if (draggingHandleRef.current) {
       draggingHandleRef.current = null;
+      const finalMs = lastSeekMsRef.current;
+      lastSeekMsRef.current = null;
       try {
         (event.currentTarget as HTMLElement).releasePointerCapture(event.pointerId);
       } catch {}
+      if (finalMs !== null) {
+        onSeek(finalMs);
+      }
+      onScrubEnd?.();
     }
-  }, []);
+  }, [onScrubEnd, onSeek]);
 
   return (
     <div

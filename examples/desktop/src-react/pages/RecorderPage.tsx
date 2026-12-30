@@ -21,6 +21,7 @@ import { RecorderPlaybackStage } from '../components/RecorderPlaybackStage';
 import { HistoryExportMenu } from '../features/evidence/HistoryExportMenu';
 import {
   RecordingReviewPanel,
+  type ReviewSessionCacheEntry,
   type ReviewSheetTab,
 } from '../features/evidence/RecordingReviewPanel';
 import { SessionListRail } from '../features/evidence/SessionListRail';
@@ -86,6 +87,7 @@ export function RecorderPage() {
   const { toast, showToast } = useToast(2600);
   const noopHydrateFromSettings = useCallback(() => {}, []);
   const sessionSheetWrapRef = useRef<HTMLDivElement | null>(null);
+  const reviewSessionCacheRef = useRef<Map<string, ReviewSessionCacheEntry>>(new Map());
 
   const unsavedCount = useMemo(
     () => countUnsavedConfigChanges(config, baselineConfig),
@@ -733,6 +735,7 @@ export function RecorderPage() {
                       metrics={runtime.metrics}
                       resourceUsage={runtime.resourceUsage}
                       reproOpenSeq={reproOpenSeq}
+                      sessionCacheRef={reviewSessionCacheRef}
                     />
                   </aside>
                 ) : null}

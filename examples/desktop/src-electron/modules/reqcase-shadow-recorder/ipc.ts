@@ -4,6 +4,8 @@ import { listAllowedDataUrls, listAllowedFileUrls } from '../../trusted-entries'
 import { isTrustedIpcSender } from '../../trusted-sender';
 import { parseUiThemeRequest, type UiThemeRequest } from '../../window-theme';
 import {
+  annotatePinnedScreenshot,
+  annotateScreenshotHistory,
   beginAreaScreenshot,
   bindScreenshotRecordingState,
   cancelAreaScreenshot,
@@ -11,12 +13,18 @@ import {
   beginPinnedDrag,
   closeAllPinnedScreenshots,
   closePinnedScreenshot,
+  copyPickedColor,
+  copyScreenshotHistory,
+  copyTextPin,
+  deleteScreenshotHistory,
   endPinnedDrag,
   movePinnedScreenshot,
   beginScreenshotDrag,
   confirmAreaSelection,
   confirmCrossDisplaySelection,
   previewScreenshotDrag,
+  repeatLastScreenshot,
+  rotatePinnedScreenshot,
   windowSelectionAtClientPoint,
   copyFrozenScreenshot,
   copyPinnedScreenshot,
@@ -27,10 +35,13 @@ import {
   resetPinnedScreenshot,
   scalePinnedScreenshot,
   setPinnedClickThrough,
+  setPinnedOpacity,
   pinScreenshotHistory,
   revealScreenshotHistory,
   saveFrozenScreenshot,
   savePinnedScreenshot,
+  saveTextPin,
+  togglePinnedFold,
 } from '../../screenshot-session';
 import type { IpcMainEvent, IpcMainInvokeEvent, WebContents } from 'electron';
 import path from 'node:path';
@@ -662,17 +673,62 @@ export function registerReqCaseShadowRecorderIpc(
   handleTrusted('reqcase:screenshot:copy', async (_event, pngBase64: unknown) => copyFrozenScreenshot(pngBase64));
   handleTrusted('reqcase:screenshot:save', async (_event, pngBase64: unknown) => saveFrozenScreenshot(pngBase64));
   handleTrusted('reqcase:screenshot:pin', async (_event, pngBase64: unknown) => pinFrozenScreenshot(pngBase64));
-  handleTrusted('reqcase:screenshot:copy-pin', async (_event, id: unknown) => {
+  handleTrusted('reqcase:screenshot:copy-color', async (_event, hex: unknown) => {
+    if (typeof hex !== 'string') {
+      return { ok: false, message: '无效色值' };
+    }
+    return copyPickedColor(hex);
+  });
+  handleTrusted('reqcase:screenshot:repeat-last', async () =>
+    repeatLastScreenshot(() => runtimeSettings.config),
+  );
+  handleTrusted('reqcase:screenshot:copy-pin', async (_event, id: unknown, overrideBase64?: unknown) => {
     if (typeof id !== 'string') {
       return { ok: false, message: '没有可复制的截图' };
     }
-    return copyPinnedScreenshot(id);
+    return copyPinnedScreenshot(id, overrideBase64);
   });
-  handleTrusted('reqcase:screenshot:save-pin', async (_event, id: unknown) => {
+  handleTrusted('reqcase:screenshot:save-pin', async (_event, id: unknown, overrideBase64?: unknown) => {
     if (typeof id !== 'string') {
       return { ok: false, message: '没有可保存的截图' };
     }
-    return savePinnedScreenshot(id);
+    return savePinnedScreenshot(id, overrideBase64);
+  });
+  handleTrusted('reqcase:screenshot:annotate-pin', async (_event, id: unknown, overrideBase64?: unknown) => {
+    if (typeof id !== 'string') {
+      return { ok: false, message: '没有可标注的截图' };
+    }
+    return annotatePinnedScreenshot(id, () => runtimeSettings.config, overrideBase64);
+  });
+  handleTrusted('reqcase:screenshot:pin-opacity', async (_event, id: unknown, deltaY: unknown) => {
+    if (typeof id !== 'string' || typeof deltaY !== 'number') {
+      return 100;
+    }
+    return setPinnedOpacity(id, deltaY);
+  });
+  handleTrusted('reqcase:screenshot:pin-rotate', async (_event, id: unknown) => {
+    if (typeof id !== 'string') {
+      return 0;
+    }
+    return rotatePinnedScreenshot(id);
+  });
+  handleTrusted('reqcase:screenshot:pin-fold', async (_event, id: unknown) => {
+    if (typeof id !== 'string') {
+      return false;
+    }
+    return togglePinnedFold(id);
+  });
+  handleTrusted('reqcase:screenshot:copy-text-pin', async (_event, id: unknown) => {
+    if (typeof id !== 'string') {
+      return { ok: false, message: '没有可复制的文字' };
+    }
+    return copyTextPin(id);
+  });
+  handleTrusted('reqcase:screenshot:save-text-pin', async (_event, id: unknown) => {
+    if (typeof id !== 'string') {
+      return { ok: false, message: '没有可保存的文字' };
+    }
+    return saveTextPin(id);
   });
   handleTrusted('reqcase:screenshot:close-pin', async (_event, id: unknown) => {
     if (typeof id === 'string') {
@@ -729,6 +785,24 @@ export function registerReqCaseShadowRecorderIpc(
       return { ok: false, message: '找不到这张截图' };
     }
     return pinScreenshotHistory(id);
+  });
+  handleTrusted('reqcase:screenshot:copy-history', async (_event, id: unknown) => {
+    if (typeof id !== 'string') {
+      return { ok: false, message: '找不到这张截图' };
+    }
+    return copyScreenshotHistory(id);
+  });
+  handleTrusted('reqcase:screenshot:delete-history', async (_event, id: unknown) => {
+    if (typeof id !== 'string') {
+      return { ok: false, message: '找不到这张截图' };
+    }
+    return deleteScreenshotHistory(id);
+  });
+  handleTrusted('reqcase:screenshot:annotate-history', async (_event, id: unknown) => {
+    if (typeof id !== 'string') {
+      return { ok: false, message: '找不到这张截图' };
+    }
+    return annotateScreenshotHistory(id, () => runtimeSettings.config);
   });
   handleTrusted('reqcase:screenshot:reveal-history', async () => {
     revealScreenshotHistory();
@@ -1372,8 +1446,12 @@ export function registerReqCaseShadowRecorderIpc(
     return service.getMetrics();
   });
 
-  handleTrusted(REQCASE_SHADOW_RECORDER_CHANNELS.runtimeHealth, async () => {
-    return service.getRuntimeHealth();
+  handleTrusted(REQCASE_SHADOW_RECORDER_CHANNELS.runtimeHealth, async (_event, rawOptions: unknown) => {
+    const includeResourceUsage =
+      isRecord(rawOptions) && rawOptions.includeResourceUsage === false
+        ? false
+        : true;
+    return service.getRuntimeHealth({ includeResourceUsage });
   });
 
   handleTrusted(REQCASE_SHADOW_RECORDER_CHANNELS.hideToTray, async () => {

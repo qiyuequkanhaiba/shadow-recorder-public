@@ -1864,9 +1864,14 @@ export class ReqCaseShadowRecorderService {
     return isNativeBindingLoaded();
   }
 
-  public async getRuntimeHealth(): Promise<ReqCaseShadowRecorderRuntimeHealth> {
+  public async getRuntimeHealth(options?: {
+    includeResourceUsage?: boolean;
+  }): Promise<ReqCaseShadowRecorderRuntimeHealth> {
     const paused = this.isPaused();
-    const resourceUsage = await this.resourceUsageMonitor.getSnapshot(this.isRecording() && !paused);
+    const shouldSampleResourceUsage = options?.includeResourceUsage !== false;
+    const resourceUsage = shouldSampleResourceUsage
+      ? await this.resourceUsageMonitor.getSnapshot(this.isRecording() && !paused)
+      : null;
     const storageDir = this.recordingStorageDir();
     const freeBytes = storageDir ? diskFreeBytes(storageDir) : null;
     const minToStart = this.currentConfig.minFreeBytesToStart ?? MIN_FREE_BYTES_TO_START;

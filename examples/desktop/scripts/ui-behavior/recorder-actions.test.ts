@@ -1751,6 +1751,11 @@ async function testTopBarLowDiskPillAndScreenshotThumbnails(): Promise<void> {
 
   const imgs = Array.from(document.querySelectorAll('img'));
   assert.equal(imgs.some((img) => img.getAttribute('src')?.startsWith('data:image/png')), true);
+  assert.ok(screen.getByRole('menuitem', { name: '重复上次选区' }));
+  assert.ok(screen.getByRole('button', { name: /复制截图/ }));
+  assert.ok(screen.getByRole('button', { name: /标注截图/ }));
+  assert.ok(screen.getByRole('button', { name: /置顶截图/ }));
+  assert.ok(screen.getByRole('button', { name: /删除截图/ }));
   cleanup();
 }
 

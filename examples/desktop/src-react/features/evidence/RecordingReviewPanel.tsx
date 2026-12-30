@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { ChevronLeft, Copy, Pencil, Plus, Trash2, X } from 'lucide-react';
 
@@ -37,6 +37,20 @@ import { ReviewSessionInfoCard } from './ReviewSessionInfoCard';
 
 export type ReviewSheetTab = 'steps' | 'defects' | 'info';
 
+export type ReviewSessionCacheEntry = {
+  operations: TestSessionOperationRecord[];
+  reviewStatus: OperationReviewStatus;
+  diagnostics: TestSessionOperationTailResult['diagnostics'];
+  nextCursor?: string;
+  totalCount: number;
+  capabilities: SessionCapabilities | null;
+  defectMarks: StructuredDefectMark[];
+  cachedAtMs: number;
+};
+
+const REVIEW_CACHE_TTL_MS = 30_000;
+const REVIEW_CACHE_MAX_ENTRIES = 8;
+
 export type RecordingReviewPanelProps = {
   session: TestSessionState | null;
   isRecording: boolean;
@@ -61,6 +75,7 @@ export type RecordingReviewPanelProps = {
   metrics?: RecorderMetrics | null;
   resourceUsage?: RecorderResourceUsage | null;
   reproOpenSeq?: number;
+  sessionCacheRef?: React.MutableRefObject<Map<string, ReviewSessionCacheEntry>>;
 };
 
 function getApi() {
@@ -129,8 +144,9 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
     props.onSheetTabChange?.(tab);
   };
 
-  const { enabled, isRecording, onError, onNotice, toUiErrorMessage } = props;
+  const { enabled, isRecording, onError, onNotice, toUiErrorMessage, sessionCacheRef } = props;
   const sessionId = props.session?.sessionId ?? null;
+  const deferredSearchQuery = useDeferredValue(searchQuery);
   const onErrorRef = useRef(onError);
   const onNoticeRef = useRef(onNotice);
   const toUiErrorMessageRef = useRef(toUiErrorMessage);
@@ -142,6 +158,29 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
   onErrorRef.current = onError;
   onNoticeRef.current = onNotice;
   toUiErrorMessageRef.current = toUiErrorMessage;
+
+  const updateSessionCache = useCallback((targetSessionId: string, patch: Partial<ReviewSessionCacheEntry>) => {
+    const map = sessionCacheRef?.current;
+    if (!map || !targetSessionId) return;
+    const prev = map.get(targetSessionId);
+    const next: ReviewSessionCacheEntry = {
+      operations: patch.operations ?? prev?.operations ?? [],
+      reviewStatus: patch.reviewStatus ?? prev?.reviewStatus ?? 'empty',
+      diagnostics: patch.diagnostics ?? prev?.diagnostics ?? [],
+      nextCursor: 'nextCursor' in patch ? patch.nextCursor : prev?.nextCursor,
+      totalCount: patch.totalCount ?? prev?.totalCount ?? 0,
+      capabilities: 'capabilities' in patch ? (patch.capabilities ?? null) : (prev?.capabilities ?? null),
+      defectMarks: patch.defectMarks ?? prev?.defectMarks ?? [],
+      cachedAtMs: patch.cachedAtMs ?? Date.now(),
+    };
+    map.delete(targetSessionId);
+    map.set(targetSessionId, next);
+    while (map.size > REVIEW_CACHE_MAX_ENTRIES) {
+      const oldestKey = map.keys().next().value;
+      if (oldestKey !== undefined) map.delete(oldestKey);
+      else break;
+    }
+  }, [sessionCacheRef]);
 
   const notify = useCallback((message: string) => {
     onNoticeRef.current?.(message);
@@ -168,9 +207,9 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
   );
 
   const visibleOperations = useMemo(() => {
+    const q = deferredSearchQuery.trim().toLowerCase();
     return windowedOperations.filter((operation) => {
-      if (searchQuery.trim()) {
-        const q = searchQuery.trim().toLowerCase();
+      if (q) {
         const haystacks = [
           operation.title,
           operation.businessAlias,
@@ -199,7 +238,7 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
       }
       return true;
     });
-  }, [filterKind, searchQuery, windowedOperations]);
+  }, [deferredSearchQuery, filterKind, windowedOperations]);
 
   const selectedOperation = useMemo(() => {
     if (selectedOperationId) {
@@ -245,9 +284,17 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
           });
           const tail = asTailResult(raw, sessionId);
           const model = buildOperationReviewModel(tail, [], sessionId);
-          setOperations((prev) =>
-            mergeOperationPages(options?.append ? prev : [], model.operations, !options?.append),
-          );
+          setOperations((prev) => {
+            const merged = mergeOperationPages(options?.append ? prev : [], model.operations, !options?.append);
+            updateSessionCache(sessionId, {
+              operations: merged,
+              reviewStatus: model.status,
+              diagnostics: model.diagnostics,
+              nextCursor: model.nextCursor,
+              totalCount: model.totalCount,
+            });
+            return merged;
+          });
           setReviewStatus(model.status);
           setDiagnostics(model.diagnostics);
           setNextCursor(model.nextCursor);
@@ -265,6 +312,13 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
           setDiagnostics(model.diagnostics);
           setNextCursor(undefined);
           setTotalCount(model.totalCount);
+          updateSessionCache(sessionId, {
+            operations: model.operations,
+            reviewStatus: model.status,
+            diagnostics: model.diagnostics,
+            nextCursor: undefined,
+            totalCount: model.totalCount,
+          });
         } else {
           setReviewStatus('unavailable');
           setDiagnostics([]);
@@ -280,22 +334,30 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
         setLoading(false);
       }
     },
-    [enabled, sessionId],
+    [enabled, sessionId, updateSessionCache],
   );
 
   useEffect(() => {
     let disposed = false;
+    const cached = sessionId ? sessionCacheRef?.current?.get(sessionId) : undefined;
+    const isFresh = Boolean(cached && !isRecording && Date.now() - cached.cachedAtMs < REVIEW_CACHE_TTL_MS);
     setDefect(null);
-    setCapabilities(null);
-    setDefectMarks([]);
+    setCapabilities(cached?.capabilities ?? null);
+    setDefectMarks(cached?.defectMarks ?? []);
     setEditingDefectId(null);
     setDefectFormOpen(false);
     setStepDetailOpen(false);
+    if (isFresh) {
+      return () => {
+        disposed = true;
+      };
+    }
     const api = getApi();
     if (sessionId && typeof api?.getTestSessionCapabilities === 'function') {
       void api.getTestSessionCapabilities({ sessionId }).then((value: SessionCapabilities) => {
         if (!disposed && value?.sessionId === sessionId) {
           setCapabilities(value);
+          updateSessionCache(sessionId, { capabilities: value });
         }
       }).catch(() => {
         if (!disposed) setCapabilities(null);
@@ -305,6 +367,7 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
       void api.listTestDefectMarks({ sessionId }).then((marks) => {
         if (!disposed && Array.isArray(marks)) {
           setDefectMarks(marks);
+          updateSessionCache(sessionId, { defectMarks: marks });
         }
       }).catch(() => {
         if (!disposed) setDefectMarks([]);
@@ -313,7 +376,7 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
     return () => {
       disposed = true;
     };
-  }, [sessionId]);
+  }, [isRecording, sessionCacheRef, sessionId, updateSessionCache]);
 
   useEffect(() => {
     const activeSessionId = sessionId ?? '';
@@ -321,8 +384,23 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
     const justStoppedRecording = prev.sessionId === activeSessionId && prev.isRecording && !isRecording;
     prevRecordingRef.current = { sessionId: activeSessionId, isRecording: Boolean(isRecording) };
     lastAroundSyncAtRef.current = null;
+    const cached = activeSessionId ? sessionCacheRef?.current?.get(activeSessionId) : undefined;
+    const canReuseCache = Boolean(
+      cached
+      && !isRecording
+      && !justStoppedRecording
+      && Date.now() - cached.cachedAtMs < REVIEW_CACHE_TTL_MS,
+    );
+    if (canReuseCache && cached) {
+      setOperations(cached.operations);
+      setReviewStatus(cached.reviewStatus);
+      setDiagnostics(cached.diagnostics);
+      setNextCursor(cached.nextCursor);
+      setTotalCount(cached.totalCount);
+      return;
+    }
     void loadOperationsPage({ rebuild: Boolean(isRecording) || justStoppedRecording });
-  }, [isRecording, loadOperationsPage, sessionId]);
+  }, [isRecording, loadOperationsPage, sessionCacheRef, sessionId]);
 
   useEffect(() => {
     const wallMs = props.currentWallClockMs;
@@ -413,11 +491,12 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
       const list = await api.listTestDefectMarks({ sessionId });
       if (Array.isArray(list)) {
         setDefectMarks(list);
+        updateSessionCache(sessionId, { defectMarks: list });
       }
     } catch {
       // ignore transient refresh failure
     }
-  }, [sessionId]);
+  }, [sessionId, updateSessionCache]);
 
   const handleMarkDefect = async (): Promise<void> => {
     const api = getApi();

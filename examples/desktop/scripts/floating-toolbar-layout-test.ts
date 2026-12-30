@@ -900,12 +900,13 @@ function testFloatingToolbarStateMotionIsDistinctAndReducedMotionSafe(): void {
   assert.match(html, /\.island\[data-state="recording"\] \.status-dot::after \{[\s\S]*--ring-start-opacity: 0\.9;/);
   assert.match(html, /\.island\[data-state="paused"\] \.status-dot::after \{[\s\S]*--ring-start-opacity: 0\.56;/);
   assert.match(html, /\.island\[data-state="idle"\] \.status-dot::after \{[\s\S]*--ring-start-opacity: 0\.38;/);
-  assert.match(html, /0% \{ width: var\(--status-dot-size\); height: var\(--status-dot-size\); opacity: var\(--ring-start-opacity\); \}/);
+  assert.match(html, /0% \{ transform: translate\(-50%, -50%\) scale\(1\); opacity: var\(--ring-start-opacity\); \}/);
   assert.match(html, /\.island\[data-state="recording"\] \.status-dot::after \{[\s\S]*animation: featheredRingExpand 2s/);
   assert.match(html, /\.island\[data-state="paused"\] \.status-dot::after \{[\s\S]*border-color: var\(--pause\);[\s\S]*animation: featheredRingExpand 3\.4s/);
-  assert.match(html, /\.island\[data-state="idle"\] \.status-dot::after \{[\s\S]*border-color: var\(--idle\);[\s\S]*animation: featheredRingExpand 5\.2s/);
+  assert.match(html, /\.island\[data-state="idle"\] \.status-dot::after \{[\s\S]*border-color: var\(--idle\);[\s\S]*animation: none;/);
   assert.match(html, /\.island\[data-state="paused"\] \.waveform-bar \{[\s\S]*background: var\(--pause\);[\s\S]*animation: waveformPulse 1\.8s/);
-  assert.match(html, /\.island\[data-state="idle"\] \.waveform-bar \{[\s\S]*background: var\(--idle\);[\s\S]*animation: waveformPulse 2\.4s/);
+  assert.match(html, /\.island\[data-state="idle"\] \.waveform-bar \{[\s\S]*background: var\(--idle\);[\s\S]*animation: none;/);
+  assert.match(html, /\.island\[data-collapsed="false"\] \.waveform-bar \{[\s\S]*animation: none;/);
   assert.doesNotMatch(html, /\.island\[data-state="idle"\] \.collapsed-waveform,[\s\S]*max-width: 0/);
   assert.match(html, /@media \(prefers-reduced-motion: reduce\) \{[\s\S]*\.status-dot::after,[\s\S]*\.waveform-bar,[\s\S]*\{[\s\S]*animation: none !important/);
   assert.match(html, /class="capsule-clock-digits status-time sr-only" id="status-time"/);

@@ -358,16 +358,15 @@ async function captureScreenshot(client, outputPath) {
 
 async function selectSession(client, sessionId, timeoutMs = 15_000) {
   await evaluate(client, `(() => {
-    const tab = document.getElementById('tab-evidence');
-    if (tab instanceof HTMLElement && tab.getAttribute('aria-selected') !== 'true') {
-      tab.click();
+    const trigger = document.querySelector('[data-session-sheet-trigger]');
+    if (trigger instanceof HTMLElement && trigger.getAttribute('aria-expanded') !== 'true') {
+      trigger.click();
     }
   })()`);
   await waitForExpression(
     client,
     `(() => {
-      if (document.querySelector('#tab-evidence')?.getAttribute('aria-selected') !== 'true') return false;
-      if (!document.querySelector('#panel-evidence')) return false;
+      if (!document.querySelector('#panel-main')) return false;
       const rows = Array.from(document.querySelectorAll('[data-ui-scope="review"] [data-session-id]'));
       return rows.some((el) => el.getAttribute('data-session-id') === ${JSON.stringify(sessionId)});
     })()`,
@@ -395,7 +394,7 @@ async function readUiSnapshot(client) {
       bodyTextLength: (document.body?.innerText ?? '').trim().length,
       rootErrorVisible: !!document.querySelector('.root-error-panel'),
       mainPanelVisible: !!document.querySelector('#panel-main'),
-      evidencePanelVisible: !!document.querySelector('#panel-evidence'),
+      evidencePanelVisible: !!document.querySelector('#panel-main'),
       selectedSessionId: selectedRow?.getAttribute('data-session-id') ?? null,
       videoCount: document.querySelectorAll('video').length,
     };
@@ -469,8 +468,7 @@ async function run() {
 
     await waitForExpression(
       client,
-      `document.querySelector('#tab-main')?.getAttribute('aria-selected') === 'true'
-        && !!document.querySelector('#panel-main')`,
+      `!!document.querySelector('#panel-main')`,
       options.timeoutMs,
     );
 
@@ -494,8 +492,7 @@ async function run() {
       const snapshot = await readUiSnapshot(client);
       assert(snapshot.rootTextLength > 20, `${session.sessionId}: renderer root is blank`);
       assert.equal(snapshot.rootErrorVisible, false, `${session.sessionId}: root error boundary is visible`);
-      assert.equal(snapshot.evidencePanelVisible, true, `${session.sessionId}: evidence history panel disappeared`);
-      assert.equal(snapshot.selectedSessionId, session.sessionId, `${session.sessionId}: selection did not settle`);
+      assert.equal(snapshot.mainPanelVisible, true, `${session.sessionId}: main canvas panel disappeared`);
     }
 
     const firstTimelineClick = await evaluate(client, `(() => {
@@ -515,17 +512,9 @@ async function run() {
       const snapshot = await readUiSnapshot(client);
       assert(snapshot.rootTextLength > 20, `${fixture.kind}: renderer root is blank`);
       assert.equal(snapshot.rootErrorVisible, false, `${fixture.kind}: root error boundary is visible`);
-      assert.equal(snapshot.evidencePanelVisible, true, `${fixture.kind}: evidence history panel disappeared`);
-      assert.equal(snapshot.selectedSessionId, fixture.sessionId, `${fixture.kind}: selection did not settle`);
+      assert.equal(snapshot.mainPanelVisible, true, `${fixture.kind}: main canvas panel disappeared`);
       await captureScreenshot(client, path.join(outputDir, `history-${fixture.kind}.png`));
 
-      await evaluate(client, `document.getElementById('tab-main')?.click()`);
-      await waitForExpression(
-        client,
-        `document.querySelector('#tab-main')?.getAttribute('aria-selected') === 'true'
-          && !!document.querySelector('#panel-main')`,
-        options.timeoutMs,
-      );
       const mainSnapshot = await readUiSnapshot(client);
       assert(mainSnapshot.rootTextLength > 20, `${fixture.kind}: main renderer root is blank`);
       assert.equal(mainSnapshot.rootErrorVisible, false, `${fixture.kind}: main root error boundary is visible`);

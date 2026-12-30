@@ -31,6 +31,7 @@ export function PerformanceSettingsSection(props: PerformanceSettingsSectionProp
   const [healthLoading, setHealthLoading] = useState(false);
   const [diagnosticsStatus, setDiagnosticsStatus] = useState('');
   const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
+  const [morePerfOpen, setMorePerfOpen] = useState(false);
 
   const refreshRuntimeHealth = async () => {
     if (!window.reqcaseShadowRecorder.getRuntimeHealth) {
@@ -88,7 +89,10 @@ export function PerformanceSettingsSection(props: PerformanceSettingsSectionProp
       <div className={styles.section}>
         <div className={styles.sectionHeader}>
           <div>
-            <h3 className={styles.sectionTitle}>性能预设</h3>
+            <div className={styles.sectionTitleRow}>
+              <h3 className={styles.sectionTitle}>性能预设</h3>
+              <Badge tone="accent">即时生效</Badge>
+            </div>
             <p className={styles.sectionDesc}>
               {t('preset.recommendation')}:{' '}
               {props.profileLabels[props.recommendation.profile]} ·{' '}
@@ -150,8 +154,16 @@ export function PerformanceSettingsSection(props: PerformanceSettingsSectionProp
       </div>
 
       <div className={styles.section}>
-        <h3 className={styles.sectionTitle}>高级参数</h3>
+        <button
+          type="button"
+          className={styles.disclosureToggleBtn}
+          aria-expanded={morePerfOpen}
+          onClick={() => setMorePerfOpen((open) => !open)}
+        >
+          {morePerfOpen ? '收起底层引擎参数' : '更多底层引擎参数（缓冲 / 传输 / 编码 / AI）'}
+        </button>
 
+        {morePerfOpen ? (
         <div className={styles.fieldGrid}>
           <NumericField
             label={t('config.maxBuffer')}
@@ -338,6 +350,7 @@ export function PerformanceSettingsSection(props: PerformanceSettingsSectionProp
             </>
           ) : null}
         </div>
+        ) : null}
       </div>
 
       <div className={styles.section}>

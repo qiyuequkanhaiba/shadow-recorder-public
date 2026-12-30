@@ -369,7 +369,10 @@ export function DefectEvidenceSettingsPanel(props: DefectEvidenceSettingsPanelPr
       <div className={clsx(styles.section, !enabled && styles.sectionDisabled)}>
         <div className={styles.sectionHeader}>
           <div>
-            <h3 className={styles.sectionTitle}>语义画像库</h3>
+            <div className={styles.sectionTitleRow}>
+              <h3 className={styles.sectionTitle}>语义画像库</h3>
+              <Badge tone="accent">即时保存</Badge>
+            </div>
             <p className={styles.sectionDesc}>
               支持导入多个软件的 semantic-profile / qttimer 快照 /{' '}
               <code>elements_selected_*.json</code>。每个软件一个 Tab；当前 Tab

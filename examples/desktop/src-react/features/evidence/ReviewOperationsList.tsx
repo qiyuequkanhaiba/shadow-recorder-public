@@ -16,6 +16,7 @@ export type ReviewOperationsListProps = {
   sessionStartedAtMs?: number;
   selectedOperationId: string | null;
   onSelectOperation: (op: TestSessionOperationRecord) => void;
+  onOpenDetail?: (op: TestSessionOperationRecord) => void;
   searchQuery: string;
   onSearchQueryChange: (q: string) => void;
   filterKind: 'all' | 'issue' | 'click' | 'input';
@@ -40,6 +41,7 @@ export function ReviewOperationsList({
   sessionStartedAtMs,
   selectedOperationId,
   onSelectOperation,
+  onOpenDetail,
   searchQuery,
   onSearchQueryChange,
   filterKind,
@@ -258,6 +260,20 @@ export function ReviewOperationsList({
                 <span className={styles.operationMeta}>
                   {timeLabel}
                 </span>
+                {onOpenDetail ? (
+                  <button
+                    type="button"
+                    className={styles.detailChevronBtn}
+                    title="查看详情与修订"
+                    aria-label="查看步骤详情"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenDetail(op);
+                    }}
+                  >
+                    详情
+                  </button>
+                ) : null}
               </div>
             );
           })}

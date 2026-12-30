@@ -28,11 +28,6 @@ export type WorkbenchHudOverlayProps = {
 export function WorkbenchHudOverlay(props: WorkbenchHudOverlayProps) {
   const displayEncoderLabel =
     resolveHardwareEncoderBrand(props.activeEncoderName) ?? props.encoderSummary.encoderLabel;
-  const encoderChips = [
-    { title: '编码格式', value: props.encoderSummary.codecLabel },
-    { title: '编码器', value: displayEncoderLabel },
-    { title: '编码路径', value: props.encoderSummary.pathLabel },
-  ].filter((chip) => chip.value && chip.value !== '--');
   const capturedSteps = props.metrics?.capturedStepsTotal ?? 0;
   const droppedSteps = props.metrics?.droppedStepsTotal ?? 0;
   const stepDropDisplay = capturedSteps > 0 ? `${droppedSteps} / ${capturedSteps}` : '--';
@@ -45,42 +40,6 @@ export function WorkbenchHudOverlay(props: WorkbenchHudOverlayProps) {
 
   return (
     <>
-      <div className={styles.hudTopLeft} aria-label="流与编码信息">
-        <div className={styles.streamRow}>
-          <span className={styles.streamDisplay}>
-            {props.selectedStream?.displayLabel ?? props.selectedStream?.label ?? '当前流'}
-          </span>
-          <span className={styles.streamResolution}>
-            {props.selectedStream?.width && props.selectedStream?.height
-              ? `${props.selectedStream.width}×${props.selectedStream.height}`
-              : '--'}
-          </span>
-          {props.availablePlaybackStreams.length > 1 ? (
-            <select
-              className={styles.streamSelect}
-              value={props.activeStreamId ?? ''}
-              aria-label="切换显示流"
-              onChange={(e) => props.onChangeStream(e.target.value)}
-            >
-              {props.availablePlaybackStreams.map((s) => (
-                <option key={s.streamId} value={s.streamId}>
-                  {s.displayLabel}
-                </option>
-              ))}
-            </select>
-          ) : null}
-        </div>
-        {encoderChips.length > 0 ? (
-          <div className={styles.encoderRow}>
-            {encoderChips.map((chip) => (
-              <span key={chip.title} className={styles.metaChip} title={chip.title}>
-                {chip.value}
-              </span>
-            ))}
-          </div>
-        ) : null}
-      </div>
-
       {hasTelemetry ? (
         <div className={styles.hudTopRight} aria-label="实时核心指标">
           {props.telemetryCollapsed ? (
@@ -93,37 +52,37 @@ export function WorkbenchHudOverlay(props: WorkbenchHudOverlayProps) {
             >
               <span className={styles.telemetryPillDot} />
               <span className={styles.telemetryPillText}>
-                <Zap size={12} aria-hidden="true" />
+                <Zap size={11} aria-hidden="true" />
                 <span>
-                  遥测{' '}
                   {typeof props.metrics?.lastCaptureLatencyMs === 'number'
                     ? `${props.metrics.lastCaptureLatencyMs.toFixed(1)}ms`
                     : backendLabel}
+                  {displayEncoderLabel && displayEncoderLabel !== '--' ? ` · ${displayEncoderLabel}` : ''}
                 </span>
               </span>
-              <span className={styles.telemetryPillArrow}><ChevronDown size={12} aria-hidden="true" /></span>
+              <ChevronDown size={11} aria-hidden="true" />
             </button>
           ) : (
-            <>
+            <div className={styles.telemetryPopover}>
               <div className={styles.metricsGrid}>
                 <div className={styles.metricBox}>
-                  <span className={styles.metricKicker}>捕获时延</span>
-                  <span className={`${styles.metricNum} ${styles.metricAccent}`}>
+                  <span className={styles.metricKicker}>捕获</span>
+                  <span className={styles.metricNum}>
                     {typeof props.metrics?.lastCaptureLatencyMs === 'number'
-                      ? `${props.metrics.lastCaptureLatencyMs.toFixed(1)} ms`
+                      ? `${props.metrics.lastCaptureLatencyMs.toFixed(1)}ms`
                       : '--'}
                   </span>
                 </div>
                 <div className={styles.metricBox}>
-                  <span className={styles.metricKicker}>编码时延</span>
+                  <span className={styles.metricKicker}>编码</span>
                   <span className={styles.metricNum}>
                     {typeof props.metrics?.lastEncodeLatencyMs === 'number'
-                      ? `${props.metrics.lastEncodeLatencyMs.toFixed(1)} ms`
+                      ? `${props.metrics.lastEncodeLatencyMs.toFixed(1)}ms`
                       : '--'}
                   </span>
                 </div>
                 <div className={styles.metricBox}>
-                  <span className={styles.metricKicker}>步骤丢弃</span>
+                  <span className={styles.metricKicker}>丢弃</span>
                   <span className={styles.metricNum}>{stepDropDisplay}</span>
                 </div>
                 <div className={styles.metricBox}>
@@ -135,12 +94,12 @@ export function WorkbenchHudOverlay(props: WorkbenchHudOverlayProps) {
                 type="button"
                 className={styles.backendBadge}
                 onClick={() => props.onToggleTelemetry(true)}
-                title="收起遥测指标 (点击折叠)"
+                title="收起遥测指标"
                 aria-label="收起遥测指标"
               >
-                {backendLabel} <ChevronUp size={12} aria-hidden="true" />
+                {backendLabel} · {displayEncoderLabel} <ChevronUp size={11} aria-hidden="true" />
               </button>
-            </>
+            </div>
           )}
         </div>
       ) : null}

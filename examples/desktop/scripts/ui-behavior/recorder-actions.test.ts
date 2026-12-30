@@ -41,7 +41,7 @@ async function testRecordPauseResumeStopAndIslandActions(): Promise<void> {
   bridge.clearCalls();
 
   // 1. 未录制时点开始：setConfig 1 次（参数等于当时配置），start 1 次，不调用 pause
-  const recButtonIdle = screen.getByRole('button', { name: '开始录制' });
+  const recButtonIdle = screen.getAllByRole('button', { name: '开始录制' })[0]!;
   await act(async () => {
     fireEvent.click(recButtonIdle);
   });
@@ -80,7 +80,7 @@ async function testRecordPauseResumeStopAndIslandActions(): Promise<void> {
   bridge.clearCalls();
 
   // 4. 录制中点停止：stop 1 次（独立停止按钮，录制按钮不可代替）
-  const stopButton = screen.getByRole('button', { name: /停止/ });
+  const stopButton = screen.getByRole('button', { name: '停止录制' });
   await act(async () => {
     fireEvent.click(stopButton);
   });
@@ -119,9 +119,9 @@ async function testDeleteNotCalledWithoutConfirmation(): Promise<void> {
   render(React.createElement(RecorderPage));
   await flushMicrotasks();
 
-  const evidenceTab = document.getElementById('tab-evidence')!;
+  const sessionTrigger = screen.getByRole('button', { name: '切换录制会话' });
   await act(async () => {
-    fireEvent.click(evidenceTab);
+    fireEvent.click(sessionTrigger);
   });
   await flushMicrotasks();
 
@@ -314,9 +314,13 @@ async function testCase5SaveSuccessAndInFlightEdits(): Promise<void> {
   });
   await flushMicrotasks();
 
-  assert.ok(screen.getByText('配置已同步'));
+  // 改变防抖时间（位于「更多选项」折叠区内）
+  const moreOptionsBtn = screen.getByRole('button', { name: /更多选项/ });
+  await act(async () => {
+    fireEvent.click(moreOptionsBtn);
+  });
+  await flushMicrotasks();
 
-  // 改变防抖时间
   const debounceInput = screen.getByLabelText(/防抖/);
   await act(async () => {
     fireEvent.change(debounceInput, { target: { value: '180' } });
@@ -326,21 +330,21 @@ async function testCase5SaveSuccessAndInFlightEdits(): Promise<void> {
 
   assert.ok(screen.getByText('有 1 项未保存'));
 
-  // 切换标签，未保存状态保留
-  const mainTab = document.getElementById('tab-main')!;
+  // 返回工作台再切回设置，未保存状态保留
+  const backBtn = screen.getByRole('button', { name: '返回工作台' });
   await act(async () => {
-    fireEvent.click(mainTab);
+    fireEvent.click(backBtn);
   });
   await flushMicrotasks();
 
   await act(async () => {
-    fireEvent.click(settingsTab);
+    fireEvent.click(document.getElementById('tab-settings')!);
   });
   await flushMicrotasks();
 
   assert.ok(screen.getByText('有 1 项未保存'));
 
-  // 保存成功：setConfig 1 次，参数等于提交副本，未保存项数变为 0
+  // 保存成功：setConfig 1 次，参数等于提交副本，保存浮条收起
   bridge.clearCalls();
   const saveBtn = screen.getByRole('button', { name: '保存并应用配置' });
   await act(async () => {
@@ -353,7 +357,14 @@ async function testCase5SaveSuccessAndInFlightEdits(): Promise<void> {
   assert.equal(committed?.debounceMs, 180);
   assert.ok(screen.getByText('配置已同步'));
 
-  // 测试在途保存时用户又修改：延迟 setConfig 完成
+  // 展开「更多选项」测试在途保存时用户又修改：延迟 setConfig 完成
+  const moreOptionsBtn2 = screen.queryByRole('button', { name: /更多选项/ });
+  if (moreOptionsBtn2 && moreOptionsBtn2.getAttribute('aria-expanded') === 'false') {
+    await act(async () => {
+      fireEvent.click(moreOptionsBtn2);
+    });
+    await flushMicrotasks();
+  }
   let resolveInFlight: (() => void) | null = null;
   const inFlightPromise = new Promise<void>((res) => {
     resolveInFlight = res;
@@ -403,6 +414,12 @@ async function testCase6SetConfigRejectionAndDiscard(): Promise<void> {
   });
   await flushMicrotasks();
 
+  const moreOptionsBtn = screen.getByRole('button', { name: /更多选项/ });
+  await act(async () => {
+    fireEvent.click(moreOptionsBtn);
+  });
+  await flushMicrotasks();
+
   const debounceInput = screen.getByLabelText(/防抖/);
   await act(async () => {
     fireEvent.change(debounceInput, { target: { value: '160' } });
@@ -429,7 +446,7 @@ async function testCase6SetConfigRejectionAndDiscard(): Promise<void> {
   assert.ok(screen.getByText(/配置保存失败：disk write protected/));
   assert.ok(screen.getByText('有 1 项未保存'));
 
-  // 放弃操作：回到基线，未保存项数清零，不调用 bridge
+  // 放弃操作：回到基线，未保存项数清零（浮条自动收起），不调用 bridge
   bridge.clearCalls();
   const discardBtn = screen.getByRole('button', { name: '放弃' });
   await act(async () => {
@@ -438,7 +455,7 @@ async function testCase6SetConfigRejectionAndDiscard(): Promise<void> {
   await flushMicrotasks();
 
   assert.equal(bridge.callsFor('setConfig').length, 0);
-  assert.ok(screen.getByText('配置已同步'));
+  assert.equal(screen.queryByText(/项未保存/), null);
   assert.equal((debounceInput as HTMLInputElement).value, '90');
 
   cleanup();
@@ -455,6 +472,12 @@ async function testCase7SetConfigSucceedsThenStartFails(): Promise<void> {
   });
   await flushMicrotasks();
 
+  const moreOptionsBtn = screen.getByRole('button', { name: /更多选项/ });
+  await act(async () => {
+    fireEvent.click(moreOptionsBtn);
+  });
+  await flushMicrotasks();
+
   const debounceInput = screen.getByLabelText(/防抖/);
   await act(async () => {
     fireEvent.change(debounceInput, { target: { value: '210' } });
@@ -464,10 +487,9 @@ async function testCase7SetConfigSucceedsThenStartFails(): Promise<void> {
 
   assert.ok(screen.getByText('有 1 项未保存'));
 
-  // 切回录制工作台，start 抛错
-  const mainTab = document.getElementById('tab-main')!;
+  // 返回工作台，start 抛错
   await act(async () => {
-    fireEvent.click(mainTab);
+    fireEvent.click(screen.getByRole('button', { name: '返回工作台' }));
   });
   await flushMicrotasks();
 
@@ -476,7 +498,7 @@ async function testCase7SetConfigSucceedsThenStartFails(): Promise<void> {
     throw new Error('start device busy');
   };
 
-  const startBtn = screen.getByRole('button', { name: '开始录制' });
+  const startBtn = screen.getAllByRole('button', { name: '开始录制' })[0]!;
   await act(async () => {
     fireEvent.click(startBtn);
   });
@@ -486,11 +508,11 @@ async function testCase7SetConfigSucceedsThenStartFails(): Promise<void> {
 
   // setConfig 已经写入提交副本，此时即使 start 失败基线也不回滚
   await act(async () => {
-    fireEvent.click(settingsTab);
+    fireEvent.click(document.getElementById('tab-settings')!);
   });
   await flushMicrotasks();
 
-  assert.ok(screen.getByText('配置已同步'));
+  assert.equal(screen.queryByText(/项未保存/), null);
 
   cleanup();
 }
@@ -506,7 +528,7 @@ async function testCase8ApplyProfileSetConfigSucceedsThenSetSettingsFails(): Pro
   });
   await flushMicrotasks();
 
-  const perfNavBtn = screen.getByRole('tab', { name: /性能与高级/ });
+  const perfNavBtn = screen.getByRole('tab', { name: '高级' });
   await act(async () => {
     fireEvent.click(perfNavBtn);
   });
@@ -526,7 +548,7 @@ async function testCase8ApplyProfileSetConfigSucceedsThenSetSettingsFails(): Pro
   window.reqcaseShadowRecorder.setSettings = origSetSettings;
 
   // setConfig 成功，基线已经更新为 nextConfig，未保存为 0，同时显示了 setSettings 的错误
-  assert.ok(screen.getByText('配置已同步'));
+  assert.equal(screen.queryByText(/项未保存/), null);
   assert.ok(screen.getAllByText(/permission denied/).length >= 1);
 
   cleanup();
@@ -548,9 +570,9 @@ async function testCase9CancelOrExitSelectionModeDoesNotCallDelete(): Promise<vo
   render(React.createElement(RecorderPage));
   await flushMicrotasks();
 
-  const evidenceTab = document.getElementById('tab-evidence')!;
+  const sessionTrigger = screen.getByRole('button', { name: '切换录制会话' });
   await act(async () => {
-    fireEvent.click(evidenceTab);
+    fireEvent.click(sessionTrigger);
   });
   await flushMicrotasks();
 
@@ -603,9 +625,9 @@ async function testCase10ConfirmDeleteRespectsHiddenSelectedIds(): Promise<void>
   render(React.createElement(RecorderPage));
   await flushMicrotasks();
 
-  const evidenceTab = document.getElementById('tab-evidence')!;
+  const sessionTrigger = screen.getByRole('button', { name: '切换录制会话' });
   await act(async () => {
-    fireEvent.click(evidenceTab);
+    fireEvent.click(sessionTrigger);
   });
   await flushMicrotasks();
 
@@ -682,9 +704,9 @@ async function testCase11PartialDeleteRetainsSkippedIdsAndShowsToast(): Promise<
   render(React.createElement(RecorderPage));
   await flushMicrotasks();
 
-  const evidenceTab = document.getElementById('tab-evidence')!;
+  const sessionTrigger = screen.getByRole('button', { name: '切换录制会话' });
   await act(async () => {
-    fireEvent.click(evidenceTab);
+    fireEvent.click(sessionTrigger);
   });
   await flushMicrotasks();
 
@@ -750,7 +772,7 @@ async function testPartialDeleteCrossFilterRevealsSkippedAndKeyboardSessionRow()
   await flushMicrotasks();
 
   await act(async () => {
-    fireEvent.click(document.getElementById('tab-evidence')!);
+    fireEvent.click(screen.getByRole('button', { name: '切换录制会话' }));
   });
   await flushMicrotasks();
 
@@ -762,7 +784,13 @@ async function testPartialDeleteCrossFilterRevealsSkippedAndKeyboardSessionRow()
     fireEvent.keyDown(betaRow, { key: 'Enter' });
   });
   await flushMicrotasks();
-  assert.equal(betaRow.getAttribute('aria-pressed'), 'true');
+  assert.match(screen.getByRole('button', { name: '切换录制会话' }).textContent ?? '', /Beta会话/);
+
+  // Re-open floating session sheet to test cross-filter partial delete
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '切换录制会话' }));
+  });
+  await flushMicrotasks();
 
   // Issue #9: Select Alpha, search Beta to hide Alpha, select Beta, delete -> Alpha is skipped & must become visible
   await act(async () => {
@@ -1252,15 +1280,12 @@ async function testSmokeTabSwitchMountAndSelectSession(): Promise<void> {
   await flushMicrotasks();
 
   assert.ok(container.querySelector('#panel-main'));
-  assert.equal(container.querySelector('#panel-evidence'), null);
 
   await act(async () => {
-    fireEvent.click(document.getElementById('tab-evidence')!);
+    fireEvent.click(screen.getByRole('button', { name: '切换录制会话' }));
   });
   await flushMicrotasks();
 
-  assert.equal(container.querySelector('#panel-main'), null);
-  assert.ok(container.querySelector('#panel-evidence'));
   const targetRow = container.querySelector('[data-ui-scope="review"] [data-session-id="smoke-session-b"]') as HTMLElement;
   assert.ok(targetRow);
   await act(async () => {
@@ -1268,8 +1293,8 @@ async function testSmokeTabSwitchMountAndSelectSession(): Promise<void> {
   });
   await flushMicrotasks();
 
-  assert.equal(targetRow.getAttribute('aria-pressed'), 'true');
-  assert.ok(container.querySelector('#panel-evidence'));
+  assert.ok(container.querySelector('#panel-main'));
+  assert.match(screen.getByRole('button', { name: '切换录制会话' }).textContent ?? '', /烟测会话 B/);
 
   cleanup();
 }

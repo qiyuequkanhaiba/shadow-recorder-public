@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Copy, X } from 'lucide-react';
+import clsx from 'clsx';
+import { Copy, Plus, X } from 'lucide-react';
 import type { TestSessionState } from '../../../types/contracts';
 import { Button } from '../../ui/Button';
 import styles from './SessionListRail.module.css';
@@ -17,6 +18,10 @@ export type SessionListRailProps = {
   onDeleteSelected: () => void;
   busy?: boolean;
   onCopyNotice?: (message: string) => void;
+  floating?: boolean;
+  isOpen?: boolean;
+  onClose?: () => void;
+  onNewRecording?: () => void;
 };
 
 function formatSessionDuration(session: TestSessionState): string {
@@ -82,6 +87,10 @@ export function SessionListRail({
   onDeleteSelected,
   busy,
   onCopyNotice,
+  floating = false,
+  isOpen = true,
+  onClose,
+  onNewRecording,
 }: SessionListRailProps) {
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -126,6 +135,10 @@ export function SessionListRail({
     [filteredSessions],
   );
 
+  if (floating && !isOpen) {
+    return null;
+  }
+
   const handleCopyId = (e: React.MouseEvent, sessionId: string) => {
     e.stopPropagation();
     void navigator.clipboard.writeText(sessionId).then(() => {
@@ -134,23 +147,42 @@ export function SessionListRail({
   };
 
   return (
-    <aside className={styles.rail} data-ui-scope="review" aria-label="录制会话列表">
+    <aside
+      className={clsx(styles.rail, floating && styles.floatingRail)}
+      data-ui-scope="review"
+      aria-label="录制会话列表"
+    >
       <div className={styles.header}>
-        <div className={styles.title}>录制会话列表</div>
-        <span className={styles.countTag}>
-          {sessions.length > 0
-            ? searchQuery.trim()
-              ? `${filteredSessions.length}/${sessions.length}`
-              : `${sessions.length} 个会话`
-            : '0'}
-        </span>
+        <div className={styles.title}>会话</div>
+        <div className={styles.headerActions}>
+          {historicalSessions.length > 0 && !isSelectionMode ? (
+            <button
+              type="button"
+              className={styles.manageBtn}
+              onClick={() => onToggleSelectionMode(true)}
+            >
+              选择模式
+            </button>
+          ) : null}
+          {floating && onClose ? (
+            <button
+              type="button"
+              className={styles.closeBtn}
+              onClick={onClose}
+              aria-label="关闭会话列表"
+              title="关闭会话列表"
+            >
+              <X size={14} aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
       </div>
 
       <div className={styles.searchWrapper}>
         <input
           type="text"
           className={styles.searchInput}
-          placeholder="搜索会话名称或ID…"
+          placeholder="搜索会话…"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
           aria-label="搜索会话"
@@ -163,61 +195,51 @@ export function SessionListRail({
             aria-label="清除搜索"
             title="清除搜索"
           >
-            <X size={13} aria-hidden="true" />
+            <X size={12} aria-hidden="true" />
           </button>
         ) : null}
       </div>
 
-      {historicalSessions.length > 0 ? (
+      {historicalSessions.length > 0 && isSelectionMode ? (
         <div className={styles.toolbar}>
-          {!isSelectionMode ? (
+          <label className={styles.checkLabel}>
+            <input
+              type="checkbox"
+              checked={allVisibleSelected}
+              onChange={(e) => {
+                if (e.target.checked) {
+                  onSelectionChange(
+                    Array.from(new Set([...selection, ...visibleHistoricalIds])),
+                  );
+                } else {
+                  onSelectionChange(
+                    selection.filter((id) => !visibleHistoricalIds.includes(id)),
+                  );
+                }
+              }}
+            />
+            全选
+          </label>
+          <div className={styles.toolbarActions}>
             <Button
-              variant="secondary"
+              variant="danger"
               size="sm"
-              onClick={() => onToggleSelectionMode(true)}
+              disabled={selection.length === 0 || busy}
+              onClick={onDeleteSelected}
             >
-              选择模式
+              删除所选{selection.length > 0 ? ` (${selection.length})` : ''}
             </Button>
-          ) : (
-            <>
-              <label className={styles.checkLabel}>
-                <input
-                  type="checkbox"
-                  checked={allVisibleSelected}
-                  onChange={(e) => {
-                    if (e.target.checked) {
-                      onSelectionChange(
-                        Array.from(new Set([...selection, ...visibleHistoricalIds])),
-                      );
-                    } else {
-                      onSelectionChange(
-                        selection.filter((id) => !visibleHistoricalIds.includes(id)),
-                      );
-                    }
-                  }}
-                />
-                全选
-              </label>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => {
-                  onToggleSelectionMode(false);
-                  onSelectionChange([]);
-                }}
-              >
-                退出选择
-              </Button>
-              <Button
-                variant="danger"
-                size="sm"
-                disabled={selection.length === 0 || busy}
-                onClick={onDeleteSelected}
-              >
-                删除所选{selection.length > 0 ? ` (${selection.length})` : ''}
-              </Button>
-            </>
-          )}
+            <button
+              type="button"
+              className={styles.manageBtn}
+              onClick={() => {
+                onToggleSelectionMode(false);
+                onSelectionChange([]);
+              }}
+            >
+              退出选择
+            </button>
+          </div>
         </div>
       ) : null}
 
@@ -243,7 +265,7 @@ export function SessionListRail({
                     tabIndex={0}
                     aria-pressed={isSelectionMode ? checked : isSelected}
                     data-session-id={session.sessionId}
-                    className={`${styles.sessionRow} ${isSelected ? styles.sessionRowSelected : ''}`}
+                    className={clsx(styles.sessionRow, isSelected && styles.sessionRowSelected)}
                     onClick={() => onSelectSession(session.sessionId)}
                     onKeyDown={(e) => {
                       if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
@@ -276,21 +298,15 @@ export function SessionListRail({
                       />
                     ) : null}
 
-                    <div className={styles.sessionContent}>
-                      <div className={styles.rowHeadline}>
-                        <strong>
-                          {session.name?.trim() || `录制会话 #${session.sessionId.slice(0, 6)}`}
-                        </strong>
-                        {isLive ? (
-                          <span className={styles.liveTag}>LIVE</span>
-                        ) : (
-                          <span>{formatSessionDuration(session)}</span>
-                        )}
-                      </div>
-                      <span className={styles.sessionSub}>
-                        {isLive ? '当前录制会话' : formatSessionListTime(session.startedAtMs)}
-                      </span>
-                    </div>
+                    <span className={styles.sessionName}>
+                      {session.name?.trim() || `会话 #${session.sessionId.slice(0, 6)}`}
+                    </span>
+
+                    {isLive ? (
+                      <span className={styles.liveTag}>LIVE</span>
+                    ) : (
+                      <span className={styles.durationText}>{formatSessionDuration(session)}</span>
+                    )}
 
                     <button
                       type="button"
@@ -299,7 +315,7 @@ export function SessionListRail({
                       aria-label={`复制会话ID: ${session.sessionId}`}
                       onClick={(e) => handleCopyId(e, session.sessionId)}
                     >
-                      <Copy size={13} aria-hidden="true" />
+                      <Copy size={12} aria-hidden="true" />
                     </button>
                   </div>
                 );
@@ -308,6 +324,19 @@ export function SessionListRail({
           ))
         )}
       </div>
+
+      {onNewRecording ? (
+        <div className={styles.footer}>
+          <button
+            type="button"
+            className={styles.newRecBtn}
+            onClick={onNewRecording}
+          >
+            <Plus size={14} aria-hidden="true" />
+            <span>新建录制</span>
+          </button>
+        </div>
+      ) : null}
     </aside>
   );
 }

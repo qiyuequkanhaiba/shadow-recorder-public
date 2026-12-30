@@ -1,15 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ChangeEvent, Dispatch, SetStateAction } from 'react';
 import clsx from 'clsx';
-import {
-  Camera,
-  Check,
-  Disc,
-  EyeOff,
-  Sliders,
-  Sparkles,
-  Zap,
-} from 'lucide-react';
+import { ArrowLeft, ChevronDown, ChevronUp, MonitorUp, Moon, Sun } from 'lucide-react';
 
 import type {
   RecorderConfigPayload,
@@ -17,7 +9,7 @@ import type {
   TestSessionDisplayTarget,
 } from '../../../types/contracts';
 import type { VideoEncoderSummary } from '../../lib/video-encoder-summary';
-import { Button, ConfirmDialog } from '../../ui';
+import { Button, ConfirmDialog, IconButton } from '../../ui';
 import { DefectEvidenceSettingsPanel } from '../evidence/DefectEvidenceSettingsPanel';
 import { PrivacySettingsPanel } from '../privacy/PrivacySettingsPanel';
 import { CaptureSettingsSection } from './CaptureSettingsSection';
@@ -34,21 +26,21 @@ export type SettingsNavId =
   | 'privacy'
   | 'defect';
 
-type SettingsNavItem = {
-  id: SettingsNavId;
-  label: string;
-  hint: string;
-  icon: typeof Disc;
-};
+type PrimarySettingsTab = 'capture' | 'shortcuts' | 'privacy' | 'performance';
 
-const NAV_ITEMS: SettingsNavItem[] = [
-  { id: 'recording', label: '录制参数', hint: '窗口 / 档位 / 防抖', icon: Disc },
-  { id: 'capture', label: '捕获目标', hint: '显示器 / 后端', icon: Camera },
-  { id: 'shortcuts', label: '快捷键', hint: '开始 / 停止 / 截图', icon: Zap },
-  { id: 'performance', label: '性能与高级', hint: '预设 / 缓冲 / 编码', icon: Sliders },
-  { id: 'privacy', label: '隐私规则', hint: '遮罩 / 排除', icon: EyeOff },
-  { id: 'defect', label: '步骤记录', hint: '语义步骤 / 标记', icon: Sparkles },
+const PRIMARY_TABS: Array<{ id: PrimarySettingsTab; label: string }> = [
+  { id: 'capture', label: '录制' },
+  { id: 'shortcuts', label: '快捷键' },
+  { id: 'privacy', label: '隐私' },
+  { id: 'performance', label: '高级' },
 ];
+
+function toPrimaryTab(nav: SettingsNavId): PrimarySettingsTab {
+  if (nav === 'shortcuts') return 'shortcuts';
+  if (nav === 'privacy' || nav === 'defect') return 'privacy';
+  if (nav === 'performance') return 'performance';
+  return 'capture';
+}
 
 export type ConfigApplyFeedback = {
   status: 'idle' | 'saving' | 'success' | 'error';
@@ -79,11 +71,17 @@ export type SettingsWorkspaceProps = {
   error: string;
   applyFeedback: ConfigApplyFeedback;
   encoderSummary: VideoEncoderSummary;
+  onClose?: () => void;
+  onFloatingIslandClick?: () => void;
+  themeResolved?: 'dark' | 'light';
+  themeLabel?: string;
+  onCycleTheme?: () => void;
 };
 
 export function SettingsWorkspace(props: SettingsWorkspaceProps) {
-  const [localNav, setLocalNav] = useState<SettingsNavId>('recording');
+  const [localNav, setLocalNav] = useState<SettingsNavId>('capture');
   const [restoreConfirmOpen, setRestoreConfirmOpen] = useState(false);
+  const [moreCaptureOpen, setMoreCaptureOpen] = useState(false);
 
   const {
     config,
@@ -106,12 +104,18 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps) {
     error,
     applyFeedback,
     encoderSummary,
+    onClose,
+    onFloatingIslandClick,
+    themeResolved,
+    themeLabel,
+    onCycleTheme,
   } = props;
 
   const activeNav = controlledNav ?? localNav;
-  const setActiveNav = (nav: SettingsNavId) => {
-    setLocalNav(nav);
-    onSelectNav?.(nav);
+  const activeTab = toPrimaryTab(activeNav);
+  const setActiveTab = (tab: PrimarySettingsTab) => {
+    setLocalNav(tab);
+    onSelectNav?.(tab);
   };
 
   const applyConfigRef = useRef(onApplyConfig);
@@ -132,70 +136,136 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps) {
       }
     };
     window.addEventListener('keydown', handleKeyDown);
-    return () => {
-      window.removeEventListener('keydown', handleKeyDown);
-    };
+    return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
+
+  const showSavePill = unsavedCount > 0 || applyFeedback.status !== 'idle';
 
   return (
     <div data-ui-scope="settings" className={styles.workspace}>
-      <aside className={styles.nav} aria-label="设置分类">
-        <div className={styles.navTitle}>配置分类</div>
-        <nav className={styles.navList} role="tablist" aria-orientation="vertical">
-          {NAV_ITEMS.map((item) => {
-            const active = activeNav === item.id;
-            const Icon = item.icon;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                className={clsx(styles.navItem, active && styles.navItemActive)}
-                onClick={() => setActiveNav(item.id)}
+      <header className={styles.topHeader}>
+        <div className={styles.headerInner}>
+          {onClose ? (
+            <button
+              type="button"
+              className={styles.backBtn}
+              aria-label="返回工作台"
+              onClick={onClose}
+            >
+              <ArrowLeft size={14} aria-hidden="true" />
+              <span>返回</span>
+            </button>
+          ) : (
+            <span className={styles.headerSpacer} />
+          )}
+
+          <nav className={styles.tabRow} role="tablist" aria-label="设置分类">
+            {PRIMARY_TABS.map((tab) => {
+              const active = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  className={clsx(styles.tabBtn, active && styles.tabBtnActive)}
+                  onClick={() => setActiveTab(tab.id)}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div className={styles.headerTools}>
+            {onFloatingIslandClick ? (
+              <IconButton aria-label="唤起悬浮岛" title="唤起悬浮岛" onClick={onFloatingIslandClick}>
+                <MonitorUp size={15} aria-hidden="true" />
+              </IconButton>
+            ) : null}
+            {onCycleTheme ? (
+              <IconButton
+                aria-label={`切换主题，当前为${themeLabel ?? ''}`}
+                title={`切换主题（当前：${themeLabel ?? ''}）`}
+                onClick={onCycleTheme}
               >
-                <div className={styles.navItemHeader}>
-                  <Icon size={14} aria-hidden="true" />
-                  <span className={styles.navItemLabel}>{item.label}</span>
-                </div>
-                <span className={styles.navItemHint}>{item.hint}</span>
-              </button>
-            );
-          })}
-        </nav>
-      </aside>
+                {themeResolved === 'dark' ? (
+                  <Moon size={15} aria-hidden="true" />
+                ) : (
+                  <Sun size={15} aria-hidden="true" />
+                )}
+              </IconButton>
+            ) : null}
+          </div>
+        </div>
+      </header>
 
-      <div className={styles.mainColumn}>
-        <div className={styles.contentScroll} role="tabpanel">
-          {activeNav === 'recording' && (
-            <RecordingSettingsSection
-              config={config}
-              setConfig={setConfig}
-              encoderSummary={encoderSummary}
-              error={error}
-            />
-          )}
+      <div className={styles.contentScroll} role="tabpanel">
+        <div className={styles.centeredColumn}>
+          {activeTab === 'capture' ? (
+            <div className={styles.groupStack}>
+              <CaptureSettingsSection
+                config={config}
+                setConfig={setConfig}
+                availableDisplays={availableDisplays}
+                displaysLoading={displaysLoading}
+                onRefreshDisplays={onRefreshDisplays}
+                error={error}
+              />
 
-          {activeNav === 'capture' && (
-            <CaptureSettingsSection
-              config={config}
-              setConfig={setConfig}
-              availableDisplays={availableDisplays}
-              displaysLoading={displaysLoading}
-              onRefreshDisplays={onRefreshDisplays}
-              error={error}
-            />
-          )}
+              <div className={styles.disclosureWrap}>
+                <button
+                  type="button"
+                  className={styles.disclosureBtn}
+                  aria-expanded={moreCaptureOpen}
+                  onClick={() => setMoreCaptureOpen((open) => !open)}
+                >
+                  {moreCaptureOpen ? (
+                    <ChevronUp size={14} aria-hidden="true" />
+                  ) : (
+                    <ChevronDown size={14} aria-hidden="true" />
+                  )}
+                  <span>更多选项（时长、防抖、保留策略、磁盘阈值）</span>
+                </button>
+                {moreCaptureOpen ? (
+                  <div className={styles.disclosureBody}>
+                    <RecordingSettingsSection
+                      config={config}
+                      setConfig={setConfig}
+                      encoderSummary={encoderSummary}
+                      error={error}
+                    />
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          ) : null}
 
-          {activeNav === 'shortcuts' && (
+          {activeTab === 'shortcuts' ? (
             <ShortcutsSettingsSection
               config={config}
               setConfig={setConfig}
               error={error}
             />
-          )}
+          ) : null}
 
-          {activeNav === 'performance' && (
+          {activeTab === 'privacy' ? (
+            <div className={styles.groupStack}>
+              <PrivacySettingsPanel
+                config={config}
+                setConfig={setConfig}
+                error={error}
+              />
+              <div className={styles.sectionDivider} />
+              <DefectEvidenceSettingsPanel
+                config={config}
+                setConfig={setConfig}
+                error={error}
+              />
+            </div>
+          ) : null}
+
+          {activeTab === 'performance' ? (
             <PerformanceSettingsSection
               config={config}
               setConfig={setConfig}
@@ -208,34 +278,17 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps) {
               encoderSummary={encoderSummary}
               error={error}
             />
-          )}
-
-          {activeNav === 'privacy' && (
-            <PrivacySettingsPanel
-              config={config}
-              setConfig={setConfig}
-              error={error}
-            />
-          )}
-
-          {activeNav === 'defect' && (
-            <DefectEvidenceSettingsPanel
-              config={config}
-              setConfig={setConfig}
-              error={error}
-            />
-          )}
+          ) : null}
         </div>
+      </div>
 
+      {showSavePill ? (
         <div className={styles.saveBar} role="toolbar" aria-label="配置保存工具栏">
           <div className={styles.saveBarMeta}>
             {unsavedCount > 0 ? (
               <span className={styles.unsavedCount}>有 {unsavedCount} 项未保存</span>
             ) : (
-              <span className={styles.unsavedClean}>
-                <Check size={14} className={styles.unsavedCheckIcon} aria-hidden="true" />
-                配置已同步
-              </span>
+              <span className={styles.unsavedClean}>配置已同步</span>
             )}
 
             {applyFeedback.status !== 'idle' ? (
@@ -255,18 +308,13 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps) {
 
           <div className={styles.saveBarActions}>
             {onRestoreDefaults ? (
-              <Button
-                variant="ghost"
-                size="md"
-                disabled={busy}
-                onClick={() => setRestoreConfirmOpen(true)}
-              >
+              <Button variant="ghost" size="sm" disabled={busy} onClick={() => setRestoreConfirmOpen(true)}>
                 恢复默认
               </Button>
             ) : null}
             <Button
               variant="ghost"
-              size="md"
+              size="sm"
               disabled={busy || unsavedCount === 0}
               onClick={onDiscardConfig}
             >
@@ -274,11 +322,9 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps) {
             </Button>
             <Button
               variant="primary"
-              size="md"
+              size="sm"
               disabled={busy}
-              onClick={() => {
-                void onApplyConfig();
-              }}
+              onClick={() => { void onApplyConfig(); }}
             >
               {applyFeedback.status === 'saving'
                 ? '应用中...'
@@ -288,7 +334,7 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps) {
             </Button>
           </div>
         </div>
-      </div>
+      ) : null}
 
       <ConfirmDialog
         open={restoreConfirmOpen}

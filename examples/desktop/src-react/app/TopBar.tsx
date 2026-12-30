@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import clsx from 'clsx';
 import {
   Camera,
-  FileText,
+  ChevronDown,
   FolderOpen,
   HardDrive,
   MonitorUp,
@@ -14,14 +15,13 @@ import {
   Settings,
   Square,
   Sun,
-  Video,
 } from 'lucide-react';
 
 import { Button, IconButton } from '../ui';
 import { RecordingClock } from './RecordingClock';
 import styles from './TopBar.module.css';
 
-export type WorkspaceTabId = 'main' | 'evidence' | 'settings';
+export type WorkspaceTabId = 'main' | 'settings';
 
 type ScreenshotHistoryEntry = {
   id: string;
@@ -53,14 +53,21 @@ export type TopBarProps = {
   themeResolved: 'dark' | 'light';
   themeLabel: string;
   onCycleTheme: () => void;
+  /* Single-canvas optional props */
+  currentSessionTitle?: string;
+  sessionSheetOpen?: boolean;
+  onToggleSessionSheet?: () => void;
+  reviewSheetOpen?: boolean;
+  reviewHasDefects?: boolean;
+  onToggleReviewSheet?: () => void;
+  streamSelectNode?: ReactNode;
+  exportMenuNode?: ReactNode;
 };
 
 export function TopBar({
   activeTab,
   onSelectTab,
-  historicalSessionCount,
   recPillState,
-  recPillLabel,
   recPillAction,
   isRecording,
   isPaused,
@@ -76,6 +83,14 @@ export function TopBar({
   themeResolved,
   themeLabel,
   onCycleTheme,
+  currentSessionTitle,
+  sessionSheetOpen = false,
+  onToggleSessionSheet,
+  reviewSheetOpen = false,
+  reviewHasDefects = false,
+  onToggleReviewSheet,
+  streamSelectNode,
+  exportMenuNode,
 }: TopBarProps) {
   const [screenshotMenuOpen, setScreenshotMenuOpen] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
@@ -136,72 +151,31 @@ export function TopBar({
       ? Math.max(0, Math.round((diskFreeBytes / (1024 * 1024 * 1024)) * 10) / 10)
       : null;
   const showLowDiskPill = Boolean(diskLowWarning) || (lowDiskGiB !== null && lowDiskGiB < 2);
+
   return (
     <header data-ui-scope="shell" className={styles.topBar}>
-      <div className={styles.brandGroup} aria-label="影子录制器">
+      <div className={styles.leftGroup}>
         <span className={styles.brandMark} aria-hidden="true">
           S
         </span>
-        <div className={styles.brandCopy}>
-          <strong className={styles.brandTitle}>影子录制器</strong>
-          <span className={styles.brandSub}>桌面端</span>
-        </div>
+        {onToggleSessionSheet ? (
+          <button
+            type="button"
+            data-session-sheet-trigger=""
+            className={clsx(styles.sessionTrigger, sessionSheetOpen && styles.sessionTriggerActive)}
+            aria-label="切换录制会话"
+            aria-expanded={sessionSheetOpen}
+            title="点击展开会话列表"
+            onClick={onToggleSessionSheet}
+          >
+            <span className={styles.sessionTitle}>{currentSessionTitle || '影子录制器'}</span>
+            <ChevronDown size={13} className={styles.sessionChevron} aria-hidden="true" />
+          </button>
+        ) : (
+          <strong className={styles.brandTitle}>{currentSessionTitle || '影子录制器'}</strong>
+        )}
+        {streamSelectNode}
       </div>
-
-      <nav className={styles.tabList} role="tablist" aria-label="主功能切换">
-        <button
-          type="button"
-          role="tab"
-          id="tab-main"
-          aria-selected={activeTab === 'main'}
-          aria-controls="panel-main"
-          className={clsx(styles.tabButton, activeTab === 'main' && styles.tabButtonActive)}
-          onClick={() => onSelectTab('main')}
-        >
-          <Video size={15} aria-hidden="true" />
-          <span>录制工作台</span>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id="tab-evidence"
-          aria-selected={activeTab === 'evidence'}
-          aria-controls="panel-evidence"
-          className={clsx(
-            styles.tabButton,
-            activeTab === 'evidence' && styles.tabButtonActive,
-          )}
-          onClick={() => onSelectTab('evidence')}
-        >
-          <FileText size={15} aria-hidden="true" />
-          <span>记录与回顾</span>
-          {historicalSessionCount > 0 ? (
-            <span className={styles.tabCount}>{historicalSessionCount}</span>
-          ) : null}
-        </button>
-        <button
-          type="button"
-          role="tab"
-          id="tab-settings"
-          aria-selected={activeTab === 'settings'}
-          aria-controls="panel-settings"
-          className={clsx(
-            styles.tabButton,
-            activeTab === 'settings' && styles.tabButtonActive,
-          )}
-          onClick={() => onSelectTab('settings')}
-        >
-          <Settings size={15} aria-hidden="true" />
-          <span>偏好设置</span>
-          {unsavedCount > 0 ? (
-            <span
-              className={styles.unsavedDot}
-              aria-label={`有 ${unsavedCount} 项未保存设置`}
-              title={`有 ${unsavedCount} 项未保存设置`}
-            />
-          ) : null}
-        </button>
-      </nav>
 
       <div className={styles.rightGroup}>
         {showLowDiskPill ? (
@@ -214,15 +188,17 @@ export function TopBar({
           >
             <HardDrive size={13} aria-hidden="true" />
             <span>
-              {lowDiskGiB !== null ? `磁盘余量 ${lowDiskGiB.toFixed(1)} GiB` : '磁盘空间偏低'}
+              {lowDiskGiB !== null ? `余量 ${lowDiskGiB.toFixed(1)}G` : '磁盘偏低'}
             </span>
           </button>
         ) : null}
+
         <div className={styles.statusToolbar} role="toolbar" aria-label="录制状态">
           <button
             type="button"
             className={clsx(
               styles.recButton,
+              recPillState === 'idle' && styles.recStateIdle,
               recPillState === 'recording' && styles.recStateRecording,
               recPillState === 'paused' && styles.recStatePaused,
             )}
@@ -233,19 +209,21 @@ export function TopBar({
           >
             <span className={styles.recDot} aria-hidden="true" />
             {recPillState === 'recording' ? (
-              <Pause size={14} aria-hidden="true" />
-            ) : (
-              <Play size={14} aria-hidden="true" />
-            )}
+              <Pause size={13} aria-hidden="true" />
+            ) : recPillState === 'paused' ? (
+              <Play size={13} aria-hidden="true" />
+            ) : null}
             <span className={styles.recLabel}>
-              {useClockComponent ? (
+              {recPillState === 'idle' ? (
+                '录制'
+              ) : useClockComponent ? (
                 <RecordingClock
                   isRecording={isRecording}
                   isPaused={Boolean(isPaused)}
                   startedAtMs={recordingStartedAtMs}
                 />
               ) : (
-                recPillLabel
+                recPillAction
               )}
             </span>
           </button>
@@ -253,116 +231,146 @@ export function TopBar({
           {isRecording ? (
             <Button
               variant="danger"
-              size="md"
+              size="sm"
               disabled={busy}
               aria-label="停止录制"
               title="停止录制"
-              icon={<Square size={14} />}
+              icon={<Square size={12} />}
               onClick={onStopClick}
             >
               停止
             </Button>
           ) : null}
-
-          <div className={styles.screenshotWrap} ref={screenshotMenuRef}>
-            <IconButton
-              aria-label="快速截图"
-              title="快速截图与近期历史"
-              aria-expanded={screenshotMenuOpen}
-              aria-haspopup="menu"
-              disabled={busy}
-              onClick={handleToggleScreenshotMenu}
-            >
-              <Camera size={16} aria-hidden="true" />
-            </IconButton>
-
-            {screenshotMenuOpen ? (
-              <div className={styles.screenshotPopover} role="menu" aria-label="快速截图菜单">
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={styles.popoverAction}
-                  onClick={() => {
-                    setScreenshotMenuOpen(false);
-                    void window.reqcaseShadowRecorder?.beginAreaScreenshot?.();
-                  }}
-                >
-                  <Scissors size={14} aria-hidden="true" />
-                  <span>区域截图</span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className={styles.popoverAction}
-                  onClick={() => {
-                    setScreenshotMenuOpen(false);
-                    void window.reqcaseShadowRecorder?.revealScreenshotHistory?.();
-                  }}
-                >
-                  <FolderOpen size={14} aria-hidden="true" />
-                  <span>打开截图目录</span>
-                </button>
-
-                <div className={styles.popoverDivider} />
-                <div className={styles.popoverSectionTitle}>近期截图</div>
-                {historyLoading ? (
-                  <div className={styles.popoverEmpty}>加载中...</div>
-                ) : historyItems.length === 0 ? (
-                  <div className={styles.popoverEmpty}>暂无近期截图</div>
-                ) : (
-                  <ul className={styles.popoverHistoryList}>
-                    {historyItems.map((item) => {
-                      const fileName = item.filePath.split(/[/\\]/).pop() || item.id;
-                      return (
-                        <li key={item.id} className={styles.popoverHistoryItem}>
-                          {item.thumbnailDataUrl ? (
-                            <img
-                              src={item.thumbnailDataUrl}
-                              alt=""
-                              className={styles.popoverHistoryThumb}
-                            />
-                          ) : null}
-                          <span className={styles.popoverHistoryLabel} title={item.filePath}>
-                            {fileName} ({item.width}×{item.height})
-                          </span>
-                          <button
-                            type="button"
-                            className={styles.popoverPinBtn}
-                            title="置顶到屏幕"
-                            aria-label={`置顶截图 ${fileName}`}
-                            onClick={() => {
-                              void window.reqcaseShadowRecorder
-                                ?.pinScreenshotHistory?.(item.id)
-                                .then((res) => {
-                                  setPinNotice(res?.message || '已置顶');
-                                })
-                                .catch(() => {
-                                  setPinNotice('置顶失败');
-                                });
-                            }}
-                          >
-                            <Pin size={12} aria-hidden="true" />
-                            <span>置顶</span>
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-                {pinNotice ? <div className={styles.popoverNotice}>{pinNotice}</div> : null}
-              </div>
-            ) : null}
-          </div>
-
-          <IconButton
-            aria-label="唤起悬浮岛"
-            title="唤起悬浮岛"
-            disabled={busy}
-            onClick={onFloatingIslandClick}
-          >
-            <MonitorUp size={16} aria-hidden="true" />
-          </IconButton>
         </div>
+
+        {onToggleReviewSheet ? (
+          <button
+            type="button"
+            className={clsx(styles.ghostPill, reviewSheetOpen && styles.ghostPillActive)}
+            aria-label="审查"
+            aria-expanded={reviewSheetOpen}
+            title="打开步骤、缺陷与会话信息"
+            onClick={onToggleReviewSheet}
+          >
+            {reviewHasDefects ? <span className={styles.defectDot} aria-hidden="true" /> : null}
+            <span>审查</span>
+          </button>
+        ) : null}
+
+        {exportMenuNode}
+
+        <div className={styles.screenshotWrap} ref={screenshotMenuRef}>
+          <button
+            type="button"
+            className={styles.splitIconBtn}
+            aria-label="区域截图"
+            title="立即区域截图"
+            disabled={busy}
+            onClick={() => {
+              void window.reqcaseShadowRecorder?.beginAreaScreenshot?.();
+            }}
+          >
+            <Camera size={15} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className={styles.splitChevronBtn}
+            aria-label="快速截图"
+            title="截图记录与目录"
+            aria-expanded={screenshotMenuOpen}
+            aria-haspopup="menu"
+            disabled={busy}
+            onClick={handleToggleScreenshotMenu}
+          >
+            <ChevronDown size={11} aria-hidden="true" />
+          </button>
+
+          {screenshotMenuOpen ? (
+            <div className={styles.screenshotPopover} role="menu" aria-label="快速截图菜单">
+              <button
+                type="button"
+                role="menuitem"
+                className={styles.popoverAction}
+                onClick={() => {
+                  setScreenshotMenuOpen(false);
+                  void window.reqcaseShadowRecorder?.beginAreaScreenshot?.();
+                }}
+              >
+                <Scissors size={14} aria-hidden="true" />
+                <span>区域截图</span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className={styles.popoverAction}
+                onClick={() => {
+                  setScreenshotMenuOpen(false);
+                  void window.reqcaseShadowRecorder?.revealScreenshotHistory?.();
+                }}
+              >
+                <FolderOpen size={14} aria-hidden="true" />
+                <span>打开截图目录</span>
+              </button>
+
+              <div className={styles.popoverDivider} />
+              <div className={styles.popoverSectionTitle}>近期截图</div>
+              {historyLoading ? (
+                <div className={styles.popoverEmpty}>加载中...</div>
+              ) : historyItems.length === 0 ? (
+                <div className={styles.popoverEmpty}>暂无近期截图</div>
+              ) : (
+                <ul className={styles.popoverHistoryList}>
+                  {historyItems.map((item) => {
+                    const fileName = item.filePath.split(/[/\\]/).pop() || item.id;
+                    return (
+                      <li key={item.id} className={styles.popoverHistoryItem}>
+                        {item.thumbnailDataUrl ? (
+                          <img
+                            src={item.thumbnailDataUrl}
+                            alt=""
+                            className={styles.popoverHistoryThumb}
+                          />
+                        ) : null}
+                        <span className={styles.popoverHistoryLabel} title={item.filePath}>
+                          {fileName} ({item.width}×{item.height})
+                        </span>
+                        <button
+                          type="button"
+                          className={styles.popoverPinBtn}
+                          title="置顶到屏幕"
+                          aria-label={`置顶截图 ${fileName}`}
+                          onClick={() => {
+                            void window.reqcaseShadowRecorder
+                              ?.pinScreenshotHistory?.(item.id)
+                              .then((res) => {
+                                setPinNotice(res?.message || '已置顶');
+                              })
+                              .catch(() => {
+                                setPinNotice('置顶失败');
+                              });
+                          }}
+                        >
+                          <Pin size={12} aria-hidden="true" />
+                          <span>置顶</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+              {pinNotice ? <div className={styles.popoverNotice}>{pinNotice}</div> : null}
+            </div>
+          ) : null}
+        </div>
+
+        <IconButton
+          aria-label="唤起悬浮岛"
+          title="唤起悬浮岛"
+          disabled={busy}
+          onClick={onFloatingIslandClick}
+        >
+          <MonitorUp size={15} aria-hidden="true" />
+        </IconButton>
 
         <IconButton
           aria-label={`切换主题，当前为${themeLabel}`}
@@ -370,11 +378,28 @@ export function TopBar({
           onClick={onCycleTheme}
         >
           {themeResolved === 'dark' ? (
-            <Moon size={16} aria-hidden="true" />
+            <Moon size={15} aria-hidden="true" />
           ) : (
-            <Sun size={16} aria-hidden="true" />
+            <Sun size={15} aria-hidden="true" />
           )}
         </IconButton>
+
+        <button
+          type="button"
+          id="tab-settings"
+          className={clsx(styles.gearBtn, activeTab === 'settings' && styles.gearBtnActive)}
+          aria-label="偏好设置"
+          title={unsavedCount > 0 ? `偏好设置（有 ${unsavedCount} 项未保存）` : '偏好设置'}
+          onClick={() => onSelectTab(activeTab === 'settings' ? 'main' : 'settings')}
+        >
+          <Settings size={15} aria-hidden="true" />
+          {unsavedCount > 0 ? (
+            <span
+              className={styles.unsavedDot}
+              aria-label={`有 ${unsavedCount} 项未保存设置`}
+            />
+          ) : null}
+        </button>
       </div>
     </header>
   );

@@ -5,6 +5,7 @@ import type {
   RecorderConfigPayload,
   RecorderMetrics,
   RecorderResourceUsage,
+  TestSessionDisplayTarget,
   TestSessionPlaybackFocus,
   TestSessionState,
   TestSessionTimelineEvent,
@@ -35,12 +36,7 @@ import { selectionToWallClockRange, type TimelineExportSelection } from '../lib/
 import { frameStepMs, nextPlaybackRate, playbackFrameRate } from '../lib/playback-review';
 import { appendNoteForActiveQuickDefect } from '../lib/quick-defect-fallback';
 import { resolveVideoEncoderSummary } from '../lib/video-encoder-summary';
-import {
-  StudioDrawer,
-  type CoordinateMappingResult,
-  type DrawerTab,
-  type SelectedTimelineItem,
-} from './StudioDrawer';
+import type { CoordinateMappingResult, SelectedTimelineItem } from './StudioDrawer';
 import { StudioTimelineDock } from './StudioTimelineDock';
 
 const PLAYBACK_LOCKED_NOTICE = '暂停或停止后可回放';
@@ -68,6 +64,22 @@ export type RecorderPlaybackStageProps = {
   isExporting?: boolean;
   onClearEvents?: () => Promise<void> | void;
   loading?: boolean;
+  /* Single-canvas optional props */
+  showIdleLaunchpad?: boolean;
+  onExitIdleLaunchpad?: () => void;
+  onStartRecording?: () => void;
+  onPauseOrResume?: () => void;
+  onStopRecording?: () => void;
+  onFloatingIslandClick?: () => void;
+  onConfigQuickChange?: (updater: (c: RecorderConfigPayload) => RecorderConfigPayload) => void;
+  onOpenAudioSettings?: () => void;
+  availableDisplays?: TestSessionDisplayTarget[];
+  onCurrentWallClockChange?: (wallClockMs: number | null) => void;
+  onOpenReviewSheet?: (tab: 'steps' | 'defects' | 'info') => void;
+  externalSelectionRange?: { startMs: number; endMs: number } | null;
+  onTimelineSelectionChange?: (wallRange: { startMs: number; endMs: number } | null) => void;
+  selectedStreamIdOverride?: string | null;
+  onStreamOptionsChange?: (options: Array<{ streamId: string; displayLabel: string }>, activeStreamId: string | null) => void;
 };
 
 export function RecorderPlaybackStage(props: RecorderPlaybackStageProps) {
@@ -86,16 +98,11 @@ export function RecorderPlaybackStage(props: RecorderPlaybackStageProps) {
   const quickDefectPendingRef = useRef(false);
 
   const [isQuickDefectPending, setIsQuickDefectPending] = useState(false);
-  const [telemetryCollapsed, setTelemetryCollapsed] = useState(
-    () => !(props.isRecording && !props.isPaused),
-  );
-  const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerTab, setDrawerTab] = useState<DrawerTab>('defect');
+  const [telemetryCollapsed, setTelemetryCollapsed] = useState(true);
+  const [proTimelineOpen, setProTimelineOpen] = useState(false);
   const [timelineSelection, setTimelineSelection] = useState<TimelineExportSelection | null>(null);
   const [isLoopingSelection, setIsLoopingSelection] = useState(false);
   const [selectedItem, setSelectedItem] = useState<SelectedTimelineItem | null>(null);
-  // Video dimensions are populated after metadata is loaded. Keep them in React
-  // state so coordinate mapping is recomputed instead of retaining 0×0 values.
   const [videoNaturalSize, setVideoNaturalSize] = useState({ width: 0, height: 0 });
 
   const currentSessionId = props.activeSession?.sessionId || props.playbackSession?.sessionId || null;
@@ -113,6 +120,19 @@ export function RecorderPlaybackStage(props: RecorderPlaybackStageProps) {
     videoStreams: props.videoStreams,
   });
   const { continuousSegments, activeStreamId, selectedStream } = streams;
+
+  useEffect(() => {
+    if (
+      props.selectedStreamIdOverride &&
+      props.selectedStreamIdOverride !== streams.activeStreamId
+    ) {
+      streams.setSelectedStreamId(props.selectedStreamIdOverride);
+    }
+  }, [props.selectedStreamIdOverride, streams]);
+
+  useEffect(() => {
+    props.onStreamOptionsChange?.(streams.availablePlaybackStreams, streams.activeStreamId);
+  }, [props.onStreamOptionsChange, streams.activeStreamId, streams.availablePlaybackStreams]);
 
   const playback = useContinuousPlayback({
     controller,
@@ -137,9 +157,48 @@ export function RecorderPlaybackStage(props: RecorderPlaybackStageProps) {
     setTimelineSelection(null);
   }, [currentSessionId]);
 
+  // Apply external selection range (e.g., from Defects tab "设为选区")
   useEffect(() => {
-    setTelemetryCollapsed(!(props.isRecording && !props.isPaused));
-  }, [props.isPaused, props.isRecording]);
+    const ext = props.externalSelectionRange;
+    if (!ext || continuousSegments.length === 0) return;
+    const toPlayback = (wallMs: number): number => {
+      const exact = continuousSegments.find((s) => wallMs >= s.startedAtMs && wallMs <= s.endedAtMs);
+      if (exact) {
+        return exact.accumulatedStartMs + clampNumber(wallMs - exact.startedAtMs, 0, Math.max(exact.durationMs, 0));
+      }
+      if (wallMs < continuousSegments[0]!.startedAtMs) return 0;
+      return continuousSegments.at(-1)!.accumulatedEndMs;
+    };
+    const inMs = toPlayback(ext.startMs);
+    const outMs = toPlayback(ext.endMs);
+    setTimelineSelection({ inPlaybackMs: Math.min(inMs, outMs), outPlaybackMs: Math.max(inMs, outMs) });
+    seekToPlaybackTime(Math.min(inMs, outMs));
+  }, [continuousSegments, props.externalSelectionRange, seekToPlaybackTime]);
+
+  // Report current wall clock timestamp for Review Sheet sync
+  useEffect(() => {
+    if (!props.onCurrentWallClockChange) return;
+    if (!activeContinuousSegment) {
+      props.onCurrentWallClockChange(null);
+      return;
+    }
+    const offset = clampNumber(
+      globalPlaybackMs - activeContinuousSegment.accumulatedStartMs,
+      0,
+      Math.max(activeContinuousSegment.durationMs, 0),
+    );
+    props.onCurrentWallClockChange(activeContinuousSegment.startedAtMs + offset);
+  }, [activeContinuousSegment, globalPlaybackMs, props.onCurrentWallClockChange]);
+
+  // Report wall-clock selection range upward for unified TopBar Export menu
+  useEffect(() => {
+    if (!props.onTimelineSelectionChange) return;
+    if (!timelineSelection || continuousSegments.length === 0) {
+      props.onTimelineSelectionChange(null);
+      return;
+    }
+    props.onTimelineSelectionChange(selectionToWallClockRange(timelineSelection, continuousSegments));
+  }, [continuousSegments, props.onTimelineSelectionChange, timelineSelection]);
 
   const frameDimensions = useElementSize(playerRootRef, isFullscreen);
 
@@ -154,12 +213,11 @@ export function RecorderPlaybackStage(props: RecorderPlaybackStageProps) {
   const playbackProgressPct =
     totalDurationMs > 0 ? Math.min(100, (globalPlaybackMs / totalDurationMs) * 100) : 0;
   const canRenderVideo =
-    !isLiveWriting && continuousSegments.length > 0 && !!activeContinuousSegment?.playbackUrl;
+    !isLiveWriting && !props.showIdleLaunchpad && continuousSegments.length > 0 && !!activeContinuousSegment?.playbackUrl;
   const canMarkQuickDefect = Boolean(
     props.activeSession?.sessionId || props.playbackSession?.sessionId || activeContinuousSegment?.sessionId,
   );
 
-  /** 录制写入中不允许回放操作；返回 true 表示已拦截。 */
   function blockWhileLiveWriting(): boolean {
     if (!isLiveWriting) return false;
     props.onNotice?.(PLAYBACK_LOCKED_NOTICE);
@@ -243,7 +301,7 @@ export function RecorderPlaybackStage(props: RecorderPlaybackStageProps) {
     return props.onExportSession?.(wallRange ? { range: wallRange, clipMode: 'precise' } : undefined);
   }
 
-  async function handleQuickDefect(): Promise<void> {
+  async function handleQuickDefect(customNote?: string): Promise<void> {
     if (quickDefectPendingRef.current) return;
 
     const segment = activeContinuousSegment;
@@ -266,7 +324,7 @@ export function RecorderPlaybackStage(props: RecorderPlaybackStageProps) {
           )
         : Date.now();
     const api = window.reqcaseShadowRecorder;
-    const note = segment ? '回放位置瞬时打标' : '录制位置瞬时打标';
+    const note = customNote?.trim() || (segment ? '回放位置瞬时打标' : '录制位置瞬时打标');
 
     quickDefectPendingRef.current = true;
     setIsQuickDefectPending(true);
@@ -330,22 +388,18 @@ export function RecorderPlaybackStage(props: RecorderPlaybackStageProps) {
     onRevealControls: revealControls,
   });
 
-  const badgeCornerText =
-    props.isRecording && props.isPaused ? '已封口录像 · 落后当前写入至少 1 段' : '已封口录像';
   const preWindowSeconds = props.config?.defectPreWindowSeconds ?? 10;
   const postWindowSeconds = props.config?.defectPostWindowSeconds ?? 10;
 
   const handleSelectAction = useCallback((event: TestSessionTimelineEvent, playbackMs: number) => {
     setSelectedItem({ type: 'action', event, playbackMs });
-    setDrawerTab('control');
-    setDrawerOpen(true);
-  }, []);
+    props.onOpenReviewSheet?.('steps');
+  }, [props]);
 
   const handleSelectDefect = useCallback((event: TestSessionTimelineEvent, playbackMs: number) => {
     setSelectedItem({ type: 'defect', event, playbackMs });
-    setDrawerTab('defect');
-    setDrawerOpen(true);
-  }, []);
+    props.onOpenReviewSheet?.('defects');
+  }, [props]);
 
   const handleVideoLoadedMetadata = useCallback((event: SyntheticEvent<HTMLVideoElement>) => {
     playback.videoHandlers.onLoadedMetadata(event);
@@ -370,12 +424,14 @@ export function RecorderPlaybackStage(props: RecorderPlaybackStageProps) {
     });
   }, [frameDimensions, operations, props.isPaused, props.isRecording, selectedItem, selectedStream, semanticSteps, videoNaturalSize, videoRef]);
 
+  const isCleanCanvas = isLiveWriting || Boolean(props.showIdleLaunchpad) || !canRenderVideo;
+
   return (
     <section data-ui-scope="workbench" className={styles.stage}>
       <div className={styles.viewportShell}>
         <div
           ref={playerRootRef}
-          className={`${styles.screenFrame}${isFullscreen ? ` ${styles.isFullscreen}` : ''}${isFullscreen && !controlsVisible ? ` ${styles.controlsHidden}` : ''}`}
+          className={`${styles.screenFrame}${isCleanCanvas ? ` ${styles.screenFrameClean}` : ''}${isFullscreen ? ` ${styles.isFullscreen}` : ''}${isFullscreen && !controlsVisible ? ` ${styles.controlsHidden}` : ''}`}
           onMouseMove={() => {
             if (isFullscreen) revealControls();
           }}
@@ -408,8 +464,10 @@ export function RecorderPlaybackStage(props: RecorderPlaybackStageProps) {
             sealedSegmentCount={continuousSegments.length}
             activeSegment={activeContinuousSegment}
             videoRef={videoRef}
-            badgeText={badgeCornerText}
+            badgeText=""
             playerError={playerError}
+            isFullscreen={isFullscreen}
+            onToggleFullscreen={() => void enterOrExitFullscreen()}
             onVideoClick={() => {
               handleTogglePlayback();
               if (isFullscreen) revealControls();
@@ -419,122 +477,101 @@ export function RecorderPlaybackStage(props: RecorderPlaybackStageProps) {
               ...playback.videoHandlers,
               onLoadedMetadata: handleVideoLoadedMetadata,
             }}
-          />
-
-          <WorkbenchTransportDock
-            hasSegments={continuousSegments.length > 0}
-            isPlaybackRunning={isPlaybackRunning}
-            playbackRate={playbackRate}
-            globalPlaybackMs={globalPlaybackMs}
-            totalDurationMs={totalDurationMs}
-            playbackProgressPct={playbackProgressPct}
-            canMarkQuickDefect={canMarkQuickDefect}
+            showIdleLaunchpad={props.showIdleLaunchpad}
+            onExitIdleLaunchpad={props.onExitIdleLaunchpad}
+            onStartRecording={props.onStartRecording}
+            onPauseOrResume={props.onPauseOrResume}
+            onStopRecording={props.onStopRecording}
+            onFloatingIslandClick={props.onFloatingIslandClick}
+            onQuickDefectWithNote={(note) => void handleQuickDefect(note)}
             isQuickDefectPending={isQuickDefectPending}
-            isFullscreen={isFullscreen}
-            onSeekByDelta={handleSeekByDelta}
-            onTogglePlayback={handleTogglePlayback}
-            onFrameStep={handleFrameStep}
-            onCyclePlaybackRate={() => controller.setRate(nextPlaybackRate(playbackRate))}
-            onSeekBarInput={handleSeekBarInput}
-            onSetInPoint={handleSetInPoint}
-            onSetOutPoint={handleSetOutPoint}
-            onQuickDefect={() => void handleQuickDefect()}
-            onToggleFullscreen={() => void enterOrExitFullscreen()}
+            config={props.config}
+            onConfigQuickChange={props.onConfigQuickChange}
+            onOpenAudioSettings={props.onOpenAudioSettings}
+            availableDisplays={props.availableDisplays}
+            recentEvents={props.timelineEvents}
           />
         </div>
 
-        <StudioDrawer
-          isOpen={drawerOpen}
-          onClose={() => setDrawerOpen(false)}
-          activeTab={drawerTab}
-          onTabChange={setDrawerTab}
-          selectedItem={selectedItem}
-          preWindowSeconds={preWindowSeconds}
-          postWindowSeconds={postWindowSeconds}
-          onNotice={props.onNotice}
-          hasTimelineSelection={Boolean(timelineSelection)}
-          onSelectDefectWindowForExport={
-            selectedItem && totalDurationMs > 0
-              ? () => {
-                  setTimelineSelection({
-                    inPlaybackMs: clampNumber(selectedItem.playbackMs - preWindowSeconds * 1000, 0, totalDurationMs),
-                    outPlaybackMs: clampNumber(selectedItem.playbackMs + postWindowSeconds * 1000, 0, totalDurationMs),
-                  });
-                  props.onNotice?.('已将缺陷前后时间窗口设为导出选区');
+        {/* Floating Centered Playback Pill & Optional Expandable Pro 3-Track Tray */}
+        {!props.showIdleLaunchpad && !isLiveWriting ? (
+          <div className={styles.floatingDockWrap}>
+            {proTimelineOpen ? (
+              <StudioTimelineDock
+                floating
+                isRecording={props.isRecording}
+                isPaused={props.isPaused}
+                continuousSegments={continuousSegments}
+                totalDurationMs={totalDurationMs}
+                globalPlaybackMs={globalPlaybackMs}
+                onSeek={seekToPlaybackTime}
+                timelineEvents={props.timelineEvents ?? []}
+                playbackFocus={props.playbackFocus}
+                onPlaybackFocusChange={props.onPlaybackFocusChange}
+                preWindowSeconds={preWindowSeconds}
+                postWindowSeconds={postWindowSeconds}
+                onNotice={props.onNotice}
+                drawerOpen={false}
+                onToggleDrawer={() => props.onOpenReviewSheet?.('steps')}
+                onSelectAction={handleSelectAction}
+                onSelectDefect={handleSelectDefect}
+                selection={timelineSelection}
+                onSelectionChange={setTimelineSelection}
+                isLoopingSelection={isLoopingSelection}
+                onToggleLoopSelection={handleToggleLoopSelection}
+                onExportSelection={
+                  props.onExportSession && timelineSelection ? () => void exportTimelineSelection() : undefined
                 }
-              : undefined
-          }
-          onExportSession={props.onExportSession ? async () => exportTimelineSelection() : undefined}
-          isExporting={props.isExporting}
-          semanticSteps={semanticSteps}
-          operations={operations}
-          mappingResult={coordinateMappingResult}
-          timelineEvents={props.timelineEvents ?? []}
-          onSelectStep={(occurredAtMs, source) => {
-            if (blockWhileLiveWriting()) return;
-            const matchedSeg = continuousSegments.find(
-              (seg) => occurredAtMs >= seg.startedAtMs && occurredAtMs <= seg.endedAtMs,
-            );
-            const targetPlaybackMs = matchedSeg
-              ? matchedSeg.accumulatedStartMs + clampNumber(occurredAtMs - matchedSeg.startedAtMs, 0, Math.max(matchedSeg.durationMs, 0))
-              : 0;
-            if (matchedSeg) {
-              seekToPlaybackTime(targetPlaybackMs);
-            }
-            const sourceEvent: TestSessionTimelineEvent = 'eventId' in source
-              ? source
-              : {
-                  schemaVersion: 1,
-                  kind: 'reqcase.test-session-event',
-                  eventId: source.stepId,
-                  sessionId: currentSessionId || '',
-                  eventType: 'step_captured',
-                  logCategory: 'operation',
-                  occurredAtMs: source.startedAtMs,
-                  title: source.title,
-                  windowTitle: source.windowTitle,
-                  processName: source.processName,
-                  displayId: source.displayId,
-                  x: source.x,
-                  y: source.y,
-                };
-            setSelectedItem({ type: 'action', event: sourceEvent, playbackMs: targetPlaybackMs });
-            props.onPlaybackFocusChange?.({
-              eventId: sourceEvent.eventId,
-              sessionId: currentSessionId || '',
-              occurredAtMs,
-              displayId: sourceEvent.displayId,
-            });
-          }}
-        />
-      </div>
+                isExporting={props.isExporting}
+                playbackRate={playbackRate}
+                onSeekByDelta={handleSeekByDelta}
+                onFrameStep={handleFrameStep}
+                onCyclePlaybackRate={() => controller.setRate(nextPlaybackRate(playbackRate))}
+                onSetInPoint={handleSetInPoint}
+                onSetOutPoint={handleSetOutPoint}
+              />
+            ) : null}
 
-      <StudioTimelineDock
-        isRecording={props.isRecording}
-        isPaused={props.isPaused}
-        continuousSegments={continuousSegments}
-        totalDurationMs={totalDurationMs}
-        globalPlaybackMs={globalPlaybackMs}
-        onSeek={seekToPlaybackTime}
-        timelineEvents={props.timelineEvents ?? []}
-        playbackFocus={props.playbackFocus}
-        onPlaybackFocusChange={props.onPlaybackFocusChange}
-        preWindowSeconds={preWindowSeconds}
-        postWindowSeconds={postWindowSeconds}
-        onNotice={props.onNotice}
-        drawerOpen={drawerOpen}
-        onToggleDrawer={() => setDrawerOpen((open) => !open)}
-        onSelectAction={handleSelectAction}
-        onSelectDefect={handleSelectDefect}
-        selection={timelineSelection}
-        onSelectionChange={setTimelineSelection}
-        isLoopingSelection={isLoopingSelection}
-        onToggleLoopSelection={handleToggleLoopSelection}
-        onExportSelection={
-          props.onExportSession && timelineSelection ? () => void exportTimelineSelection() : undefined
-        }
-        isExporting={props.isExporting}
-      />
+            <WorkbenchTransportDock
+              hasSegments={continuousSegments.length > 0}
+              isPlaybackRunning={isPlaybackRunning}
+              playbackRate={playbackRate}
+              globalPlaybackMs={globalPlaybackMs}
+              totalDurationMs={totalDurationMs}
+              playbackProgressPct={playbackProgressPct}
+              canMarkQuickDefect={canMarkQuickDefect}
+              isQuickDefectPending={isQuickDefectPending}
+              isFullscreen={isFullscreen}
+              continuousSegments={continuousSegments}
+              timelineEvents={props.timelineEvents}
+              preWindowSeconds={preWindowSeconds}
+              postWindowSeconds={postWindowSeconds}
+              selection={timelineSelection}
+              proTimelineOpen={proTimelineOpen}
+              onSeekToMs={(timeMs) => {
+                if (blockWhileLiveWriting() || continuousSegments.length === 0) return;
+                seekToPlaybackTime(timeMs);
+              }}
+              onSelectAction={handleSelectAction}
+              onSelectDefect={handleSelectDefect}
+              onToggleProTimeline={() => setProTimelineOpen((open) => !open)}
+              onExportSelection={
+                props.onExportSession && timelineSelection ? () => void exportTimelineSelection() : undefined
+              }
+              onClearSelection={() => setTimelineSelection(null)}
+              onSeekByDelta={handleSeekByDelta}
+              onTogglePlayback={handleTogglePlayback}
+              onFrameStep={handleFrameStep}
+              onCyclePlaybackRate={() => controller.setRate(nextPlaybackRate(playbackRate))}
+              onSeekBarInput={handleSeekBarInput}
+              onSetInPoint={handleSetInPoint}
+              onSetOutPoint={handleSetOutPoint}
+              onQuickDefect={() => void handleQuickDefect()}
+              onToggleFullscreen={() => void enterOrExitFullscreen()}
+            />
+          </div>
+        ) : null}
+      </div>
     </section>
   );
 }

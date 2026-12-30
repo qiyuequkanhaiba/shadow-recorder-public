@@ -3,17 +3,62 @@
   display: inline-block;
 }
 
+.triggerBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 var(--space-3);
+  border: none;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    background-color var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.triggerBtn:hover:not(:disabled) {
+  background: var(--control-bg-hover);
+  color: var(--text-primary);
+}
+
+.triggerBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.triggerBtn:focus-visible {
+  outline: 2px solid var(--border-focus);
+  outline-offset: 2px;
+}
+
+.triggerPrimary {
+  background: var(--accent-default);
+  color: var(--text-on-accent);
+}
+
+.triggerPrimary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  color: var(--text-on-accent);
+}
+
 .menuDropdown {
   position: absolute;
-  top: calc(100% + var(--space-1));
+  top: calc(100% + 6px);
   right: 0;
-  z-index: 50;
-  min-width: 200px;
+  min-width: 224px;
   background: var(--bg-elevated);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-md);
-  padding: var(--space-1);
+  box-shadow: var(--shadow-lg);
+  padding: 6px;
+  z-index: 60;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -23,25 +68,44 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--space-3);
   width: 100%;
-  padding: var(--space-2) var(--space-3);
-  font-size: var(--text-xs);
-  color: var(--text-primary);
-  background: transparent;
+  padding: 7px 10px;
   border: none;
-  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
   text-align: left;
+  border-radius: var(--radius-sm);
   cursor: pointer;
-  transition: background var(--duration-fast) var(--ease-standard);
+  transition: background-color var(--duration-fast) var(--ease-standard);
 }
 
 .menuItem:hover,
 .menuItem:focus-visible {
-  background: var(--bg-surface-3);
+  background: var(--control-bg-hover);
   outline: none;
 }
 
 .menuItem:disabled {
   opacity: 0.5;
   cursor: not-allowed;
+}
+
+.menuMeta {
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.menuDivider {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--border-subtle);
+}
+
+.menuAccent {
+  color: var(--accent-hover);
+  font-weight: 500;
 }

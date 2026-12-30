@@ -52,6 +52,13 @@ export type StudioTimelineDockProps = {
   onToggleLoopSelection?: () => void;
   onExportSelection?: () => void;
   isExporting?: boolean;
+  playbackRate?: number;
+  onSeekByDelta?: (deltaMs: number) => void;
+  onFrameStep?: (direction: -1 | 1) => void;
+  onCyclePlaybackRate?: () => void;
+  onSetInPoint?: () => void;
+  onSetOutPoint?: () => void;
+  floating?: boolean;
 };
 
 export function StudioTimelineDock(props: StudioTimelineDockProps) {
@@ -77,6 +84,13 @@ export function StudioTimelineDock(props: StudioTimelineDockProps) {
     onToggleLoopSelection,
     onExportSelection,
     isExporting,
+    playbackRate,
+    onSeekByDelta,
+    onFrameStep,
+    onCyclePlaybackRate,
+    onSetInPoint,
+    onSetOutPoint,
+    floating = false,
   } = props;
 
   const [zoom, setZoom] = useState(1);
@@ -290,7 +304,7 @@ export function StudioTimelineDock(props: StudioTimelineDockProps) {
   const isWritingActive = isRecording && !isPaused;
 
   return (
-    <div className={styles.dock} data-ui-scope="workbench" aria-label="三轨连续时间轴">
+    <div className={clsx(styles.dock, floating && styles.floatingDock)} data-ui-scope="workbench" aria-label="三轨连续时间轴">
       <TimelineDockHeader
         isWritingActive={isWritingActive}
         segmentCount={continuousSegments.length}
@@ -306,6 +320,12 @@ export function StudioTimelineDock(props: StudioTimelineDockProps) {
         onZoomChange={setZoom}
         drawerOpen={drawerOpen}
         onToggleDrawer={onToggleDrawer}
+        playbackRate={playbackRate}
+        onSeekByDelta={onSeekByDelta}
+        onFrameStep={onFrameStep}
+        onCyclePlaybackRate={onCyclePlaybackRate}
+        onSetInPoint={onSetInPoint}
+        onSetOutPoint={onSetOutPoint}
       />
 
       {/* Main Track Area */}

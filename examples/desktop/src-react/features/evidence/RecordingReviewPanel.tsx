@@ -1,7 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import clsx from 'clsx';
+import { ChevronLeft, Copy, Pencil, Plus, Trash2, X } from 'lucide-react';
 
 import type {
   DefectSeverity,
+  RecorderMetrics,
+  RecorderResourceUsage,
   StructuredDefectMark,
   TestSessionPlaybackFocus,
   TestSessionState,
@@ -21,12 +25,17 @@ import {
   reviewStatusMessage,
   type OperationReviewStatus,
 } from '../../lib/operation-adapter';
+import type { VideoEncoderSummary } from '../../lib/video-encoder-summary';
+import { Button } from '../../ui/Button';
+import { ConfirmDialog } from '../../ui/ConfirmDialog';
 import styles from './RecordingReview.module.css';
 import { ReviewDefectForm } from './ReviewDefectForm';
 import { type OperationOverridePatch, ReviewInspectorPanel } from './ReviewInspectorPanel';
 import { ReviewOperationsList } from './ReviewOperationsList';
 import { ReviewReproModal } from './ReviewReproModal';
 import { ReviewSessionInfoCard } from './ReviewSessionInfoCard';
+
+export type ReviewSheetTab = 'steps' | 'defects' | 'info';
 
 export type RecordingReviewPanelProps = {
   session: TestSessionState | null;
@@ -41,6 +50,16 @@ export type RecordingReviewPanelProps = {
   onOpenSettings?: () => void;
   onMetaSaved?: () => void;
   onNotice?: (message: string) => void;
+  /* Single-column slide-over sheet mode */
+  sheetMode?: boolean;
+  activeSheetTab?: ReviewSheetTab;
+  onSheetTabChange?: (tab: ReviewSheetTab) => void;
+  onCloseSheet?: () => void;
+  onSelectRangeForExport?: (range: { startMs: number; endMs: number }) => void;
+  encoderSummary?: VideoEncoderSummary;
+  metrics?: RecorderMetrics | null;
+  resourceUsage?: RecorderResourceUsage | null;
+  reproOpenSeq?: number;
 };
 
 function getApi() {
@@ -60,6 +79,11 @@ function asTailResult(value: unknown, sessionId?: string): TestSessionOperationT
   };
 }
 
+function formatClockMs(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  return `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+}
+
 export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
   const [note, setNote] = useState('');
   const [expected, setExpected] = useState('');
@@ -67,6 +91,8 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
   const [severity, setSeverity] = useState<DefectSeverity>('major');
   const [defectMarks, setDefectMarks] = useState<StructuredDefectMark[]>([]);
   const [editingDefectId, setEditingDefectId] = useState<string | null>(null);
+  const [defectFormOpen, setDefectFormOpen] = useState(false);
+  const [deleteDefectId, setDeleteDefectId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(false);
   const [operations, setOperations] = useState<TestSessionOperationRecord[]>([]);
@@ -85,12 +111,22 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
   } | null>(null);
   const [reproText, setReproText] = useState('');
   const [selectedOperationId, setSelectedOperationId] = useState<string | null>(null);
+  const [stepDetailOpen, setStepDetailOpen] = useState(false);
   const [markerCollapsed, setMarkerCollapsed] = useState(false);
   const [layoutMode, setLayoutMode] = useState<'split' | 'inline'>('split');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterKind, setFilterKind] = useState<'all' | 'issue' | 'click' | 'input'>('all');
   const [showIgnored, setShowIgnored] = useState(false);
   const [isReproModalOpen, setIsReproModalOpen] = useState(false);
+  const [localSheetTab, setLocalSheetTab] = useState<ReviewSheetTab>('steps');
+  const [metaName, setMetaName] = useState('');
+  const [metaNotes, setMetaNotes] = useState('');
+
+  const sheetTab = props.activeSheetTab ?? localSheetTab;
+  const setSheetTab = (tab: ReviewSheetTab) => {
+    setLocalSheetTab(tab);
+    props.onSheetTabChange?.(tab);
+  };
 
   const { enabled, isRecording, onError, onNotice, toUiErrorMessage } = props;
   const sessionId = props.session?.sessionId ?? null;
@@ -109,6 +145,11 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
   const notify = useCallback((message: string) => {
     onNoticeRef.current?.(message);
   }, []);
+
+  useEffect(() => {
+    setMetaName(props.session?.name ?? '');
+    setMetaNotes(props.session?.notes ?? '');
+  }, [props.session?.name, props.session?.notes, props.session?.sessionId]);
 
   const ignoredCount = useMemo(
     () => operations.filter((op) => op.ignored).length,
@@ -144,7 +185,6 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
           return false;
         }
       }
-
       if (filterKind === 'issue') {
         const st = operation.outcome?.status;
         return st === 'candidate' || st === 'ambiguous' || st === 'incomplete' || st === 'observerDegraded';
@@ -156,7 +196,6 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
         const k = (operation.action?.kind || '').toLowerCase();
         return k.includes('type') || k.includes('key') || k.includes('input');
       }
-
       return true;
     });
   }, [filterKind, searchQuery, windowedOperations]);
@@ -249,6 +288,8 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
     setCapabilities(null);
     setDefectMarks([]);
     setEditingDefectId(null);
+    setDefectFormOpen(false);
+    setStepDetailOpen(false);
     const api = getApi();
     if (sessionId && typeof api?.getTestSessionCapabilities === 'function') {
       void api.getTestSessionCapabilities({ sessionId }).then((value: SessionCapabilities) => {
@@ -316,7 +357,7 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
         closest = candidate;
       }
     }
-    if (bestDist <= 5000 && closest.operationId !== selectedOperationId) {
+    if (bestDist <= 5000 && closest.operationId !== selectedOperationId && !stepDetailOpen) {
       setSelectedOperationId(closest.operationId);
     }
   }, [
@@ -328,6 +369,7 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
     props.currentWallClockMs,
     selectedOperationId,
     sessionId,
+    stepDetailOpen,
     totalCount,
     visibleOperations,
   ]);
@@ -394,6 +436,7 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
           severity,
         });
         setEditingDefectId(null);
+        setDefectFormOpen(false);
         await refreshDefectMarks();
         notify('缺陷标记已更新');
         return;
@@ -401,6 +444,7 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
 
       const res = await api.markTestDefect({
         sessionId,
+        markedAtMs: props.currentWallClockMs ?? undefined,
         note: note.trim(),
         expected: expected.trim() || undefined,
         actual: actual.trim() || undefined,
@@ -416,6 +460,7 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
         postWindowSeconds: res.postWindowSeconds,
         stepCount: res.stepCount ?? 0,
       });
+      setDefectFormOpen(false);
       await Promise.all([
         loadOperationsPage({ rebuild: true }),
         refreshDefectMarks(),
@@ -430,15 +475,11 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
 
   const handleDeleteDefectMark = async (defectId: string): Promise<void> => {
     const api = getApi();
-    if (!sessionId || typeof api?.deleteTestDefectMark !== 'function') {
-      return;
-    }
+    if (!sessionId || typeof api?.deleteTestDefectMark !== 'function') return;
     setBusy(true);
     try {
       await api.deleteTestDefectMark({ sessionId, defectId });
-      if (editingDefectId === defectId) {
-        setEditingDefectId(null);
-      }
+      if (editingDefectId === defectId) setEditingDefectId(null);
       await refreshDefectMarks();
       notify('已删除缺陷标记并重算保护区间');
     } catch (err) {
@@ -453,7 +494,7 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
     notify('已清除缺陷标记时间窗');
   };
 
-  const handleBuildRepro = async (): Promise<void> => {
+  const handleBuildRepro = useCallback(async (): Promise<void> => {
     const api = getApi();
     const defectNote = note.trim() || actual.trim() || undefined;
     if (typeof api?.renderTestSessionReproSteps === 'function' && sessionId) {
@@ -490,7 +531,15 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
     });
     setReproText(text);
     setIsReproModalOpen(true);
-  };
+  }, [actual, defect?.markedAtMs, defect?.windowEndMs, defect?.windowStartMs, note, sessionId, windowedOperations]);
+
+  const prevReproSeqRef = useRef(props.reproOpenSeq ?? 0);
+  useEffect(() => {
+    if ((props.reproOpenSeq ?? 0) > prevReproSeqRef.current) {
+      prevReproSeqRef.current = props.reproOpenSeq ?? 0;
+      void handleBuildRepro();
+    }
+  }, [handleBuildRepro, props.reproOpenSeq]);
 
   const handleExportPack = async (): Promise<void> => {
     const api = getApi();
@@ -559,15 +608,423 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
 
   if (!props.session) {
     return (
-      <section className={styles.panel} data-ui-scope="review" aria-label="记录与回顾">
-        <div style={{ textAlign: 'center', padding: 48, color: 'var(--text-muted)' }}>
+      <section className={clsx(styles.panel, props.sheetMode && styles.sheetPanel)} data-ui-scope="review" aria-label="记录与回顾">
+        <div className={styles.emptySheet}>
           <h3>等待会话</h3>
-          <p>开始录制后，这里会汇总当前会话的操作、结果和可导出的记录文本。</p>
+          <p>开始录制或从左侧选择一条历史会话。</p>
         </div>
       </section>
     );
   }
 
+  /* ---- SINGLE-COLUMN SLIDE-OVER SHEET MODE ---- */
+  if (props.sheetMode) {
+    const canEditMeta = capabilities?.canEditMeta !== false;
+    const canMark = Boolean(props.enabled && sessionId && capabilities?.canMarkDefect !== false);
+    const canExport = Boolean(props.enabled && sessionId && capabilities?.canExportPack !== false);
+    const statusBannerText = reviewStatusMessage(loading ? 'loading' : reviewStatus);
+
+    return (
+      <section className={clsx(styles.panel, styles.sheetPanel)} data-ui-scope="review" aria-label="审查侧栏">
+        <header className={styles.sheetHeader}>
+          <div className={styles.sheetTabs} role="tablist" aria-label="审查分页">
+            {(
+              [
+                { id: 'steps', label: '步骤' },
+                { id: 'defects', label: '缺陷' },
+                { id: 'info', label: '信息' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={sheetTab === tab.id}
+                className={clsx(styles.sheetTab, sheetTab === tab.id && styles.sheetTabActive)}
+                onClick={() => setSheetTab(tab.id)}
+              >
+                <span>{tab.label}</span>
+              </button>
+            ))}
+          </div>
+          {props.onCloseSheet ? (
+            <button
+              type="button"
+              className={styles.sheetCloseBtn}
+              aria-label="收起审查"
+              title="收起审查"
+              onClick={props.onCloseSheet}
+            >
+              <X size={15} aria-hidden="true" />
+            </button>
+          ) : null}
+        </header>
+
+        {capabilities?.readOnlyReason ? (
+          <div className={styles.sheetNoticeWarn} role="status">{capabilities.readOnlyReason}</div>
+        ) : null}
+
+        {sheetTab === 'steps' ? (
+          <div className={styles.sheetBody}>
+            {stepDetailOpen && selectedOperation ? (
+              <div className={styles.drillWrap}>
+                <button
+                  type="button"
+                  className={styles.backLink}
+                  onClick={() => setStepDetailOpen(false)}
+                >
+                  <ChevronLeft size={14} aria-hidden="true" />
+                  <span>返回步骤列表</span>
+                </button>
+                <div className={styles.drillScroll}>
+                  <ReviewInspectorPanel
+                    operation={selectedOperation}
+                    onSaveStep={handleSaveStep}
+                    editableOperationFields={capabilities?.editableOperationFields}
+                    busy={busy}
+                  />
+                </div>
+              </div>
+            ) : (
+              <ReviewOperationsList
+                operations={visibleOperations}
+                sessionStartedAtMs={props.session?.startedAtMs ?? operations[0]?.startedAtMs}
+                selectedOperationId={selectedOperation?.operationId ?? null}
+                onSelectOperation={(op) => {
+                  setSelectedOperationId(op.operationId);
+                  props.onPlaybackFocusChange?.({
+                    eventId: op.operationId,
+                    sessionId: op.sessionId || sessionId || '',
+                    occurredAtMs: op.startedAtMs,
+                    displayId: op.action?.coordinate?.displayId ?? undefined,
+                  });
+                }}
+                onOpenDetail={(op) => {
+                  setSelectedOperationId(op.operationId);
+                  setStepDetailOpen(true);
+                  props.onPlaybackFocusChange?.({
+                    eventId: op.operationId,
+                    sessionId: op.sessionId || sessionId || '',
+                    occurredAtMs: op.startedAtMs,
+                    displayId: op.action?.coordinate?.displayId ?? undefined,
+                  });
+                }}
+                searchQuery={searchQuery}
+                onSearchQueryChange={setSearchQuery}
+                filterKind={filterKind}
+                onFilterKindChange={setFilterKind}
+                showIgnored={showIgnored}
+                onToggleShowIgnored={setShowIgnored}
+                ignoredCount={ignoredCount}
+                onRefresh={() => { void loadOperationsPage({ rebuild: isRecording }); }}
+                onRebuild={() => {
+                  if (capabilities?.canRebuildOperations !== false) {
+                    void loadOperationsPage({ rebuild: true });
+                  }
+                }}
+                canRebuild={capabilities?.canRebuildOperations !== false}
+                loading={loading}
+                hasMore={Boolean(nextCursor)}
+                onLoadMore={() => { void loadOperationsPage({ cursor: nextCursor, append: true }); }}
+              />
+            )}
+          </div>
+        ) : null}
+
+        {sheetTab === 'defects' ? (
+          <div className={styles.sheetBody}>
+            <div className={styles.defectTopBar}>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={busy || !canMark}
+                icon={<Plus size={13} aria-hidden="true" />}
+                onClick={() => {
+                  setEditingDefectId(null);
+                  setNote('');
+                  setExpected('');
+                  setActual('');
+                  setDefectFormOpen((open) => !open);
+                }}
+              >
+                标记当前位置
+              </Button>
+            </div>
+
+            {defectFormOpen ? (
+              <div className={styles.defectInlineForm}>
+                <input
+                  className={styles.input}
+                  value={note}
+                  disabled={busy || !canMark}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="缺陷现象 / 核心摘要…"
+                  maxLength={200}
+                />
+                <select
+                  aria-label="严重级别"
+                  className={styles.input}
+                  value={severity}
+                  disabled={busy || !canMark}
+                  onChange={(e) => setSeverity(e.target.value as DefectSeverity)}
+                >
+                  <option value="blocker">阻塞 (Blocker)</option>
+                  <option value="critical">严重 (Critical)</option>
+                  <option value="major">一般 (Major)</option>
+                  <option value="minor">轻微 (Minor)</option>
+                </select>
+                <textarea
+                  className={styles.textarea}
+                  rows={2}
+                  value={expected}
+                  disabled={busy || !canMark}
+                  onChange={(e) => setExpected(e.target.value)}
+                  placeholder="预期结果…"
+                />
+                <textarea
+                  className={styles.textarea}
+                  rows={2}
+                  value={actual}
+                  disabled={busy || !canMark}
+                  onChange={(e) => setActual(e.target.value)}
+                  placeholder="实际表现…"
+                />
+                <div className={styles.inlineFormActions}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => { setDefectFormOpen(false); setEditingDefectId(null); }}
+                  >
+                    取消
+                  </Button>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={busy || !canMark || !note.trim()}
+                    onClick={() => { void handleMarkDefect(); }}
+                  >
+                    {editingDefectId ? '保存修订' : '保存标记'}
+                  </Button>
+                </div>
+              </div>
+            ) : null}
+
+            <div className={styles.defectCardsScroll}>
+              {defectMarks.length === 0 ? (
+                <div className={styles.emptySheet}>暂无缺陷标记</div>
+              ) : (
+                defectMarks.map((mark) => (
+                  <div key={mark.defectId} className={styles.defectCard}>
+                    <div className={styles.defectCardHead}>
+                      <span className={styles.defectCardMeta}>
+                        {formatClockMs(Math.max(0, mark.markedAtMs - (props.session?.startedAtMs ?? mark.markedAtMs)))} · {mark.severity}
+                      </span>
+                      <button
+                        type="button"
+                        className={styles.textLinkBtn}
+                        onClick={() => {
+                          props.onPlaybackFocusChange?.({
+                            eventId: mark.defectId,
+                            sessionId: mark.sessionId,
+                            occurredAtMs: mark.markedAtMs,
+                          });
+                        }}
+                      >
+                        定位
+                      </button>
+                    </div>
+                    <div className={styles.defectCardTitle}>{mark.note || '未命名缺陷'}</div>
+                    {mark.expected ? <div className={styles.defectCardSub}>预期：{mark.expected}</div> : null}
+                    {mark.actual ? <div className={styles.defectCardSub}>实际：{mark.actual}</div> : null}
+                    <div className={styles.defectCardActions}>
+                      {props.onSelectRangeForExport ? (
+                        <button
+                          type="button"
+                          className={styles.cardActionBtn}
+                          onClick={() => props.onSelectRangeForExport?.({ startMs: mark.windowStartMs, endMs: mark.windowEndMs })}
+                        >
+                          设为选区
+                        </button>
+                      ) : null}
+                      <button
+                        type="button"
+                        className={styles.cardActionBtn}
+                        disabled={busy || !canMark}
+                        onClick={() => {
+                          setEditingDefectId(mark.defectId);
+                          setNote(mark.note);
+                          setExpected(mark.expected ?? '');
+                          setActual(mark.actual ?? '');
+                          setSeverity(mark.severity);
+                          setDefectFormOpen(true);
+                        }}
+                      >
+                        <Pencil size={11} aria-hidden="true" />
+                        <span>编辑</span>
+                      </button>
+                      <button
+                        type="button"
+                        className={clsx(styles.cardActionBtn, styles.cardActionDanger)}
+                        disabled={busy || !canMark}
+                        onClick={() => setDeleteDefectId(mark.defectId)}
+                      >
+                        <Trash2 size={11} aria-hidden="true" />
+                        <span>删除</span>
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className={styles.sheetFooter}>
+              <Button variant="secondary" size="sm" disabled={busy} onClick={() => { void handleBuildRepro(); }}>
+                生成复现步骤
+              </Button>
+              <Button variant="secondary" size="sm" disabled={busy || !canExport} onClick={() => { void handleExportPack(); }}>
+                导出证据包
+              </Button>
+            </div>
+          </div>
+        ) : null}
+
+        {sheetTab === 'info' ? (
+          <div className={styles.sheetInfoScroll}>
+            <div className={styles.infoBlock}>
+              <label className={styles.infoLabel} htmlFor="sheet-session-name">会话名称</label>
+              <input
+                id="sheet-session-name"
+                className={styles.input}
+                value={metaName}
+                maxLength={80}
+                disabled={busy || !canEditMeta}
+                onChange={(e) => setMetaName(e.target.value)}
+              />
+              <label className={styles.infoLabel} htmlFor="sheet-session-notes">备注</label>
+              <textarea
+                id="sheet-session-notes"
+                className={styles.textarea}
+                rows={3}
+                value={metaNotes}
+                maxLength={2000}
+                disabled={busy || !canEditMeta}
+                onChange={(e) => setMetaNotes(e.target.value)}
+              />
+              <div className={styles.inlineFormActions}>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  disabled={busy || !canEditMeta}
+                  onClick={() => { void handleSaveMeta(metaName, metaNotes); }}
+                >
+                  保存会话信息
+                </Button>
+              </div>
+            </div>
+
+            <div className={styles.infoDivider} />
+
+            <div className={styles.infoMetaList}>
+              <div className={styles.infoMetaRow}>
+                <span>操作记录</span>
+                <strong>{visibleOperations.length} / {totalCount || operations.length}</strong>
+              </div>
+              <div className={styles.infoMetaRow}>
+                <span>语义记录</span>
+                <strong>{props.enabled ? '已开启' : '未开启'}</strong>
+              </div>
+              {props.encoderSummary ? (
+                <div className={styles.infoMetaRow}>
+                  <span>编码路径</span>
+                  <strong>{props.encoderSummary.encoderLabel} · {props.encoderSummary.pathLabel}</strong>
+                </div>
+              ) : null}
+              {typeof props.metrics?.lastCaptureLatencyMs === 'number' ? (
+                <div className={styles.infoMetaRow}>
+                  <span>捕获时延</span>
+                  <strong>{props.metrics.lastCaptureLatencyMs.toFixed(1)} ms</strong>
+                </div>
+              ) : null}
+              {typeof props.resourceUsage?.totalWorkingSetMb === 'number' ? (
+                <div className={styles.infoMetaRow}>
+                  <span>内存占用</span>
+                  <strong>{Math.round(props.resourceUsage.totalWorkingSetMb)} MB</strong>
+                </div>
+              ) : null}
+            </div>
+
+            {!props.enabled && props.onOpenSettings ? (
+              <Button variant="secondary" size="sm" onClick={props.onOpenSettings}>
+                开启语义记录设置
+              </Button>
+            ) : null}
+
+            {statusBannerText ? (
+              <div className={styles.statusBanner} role="status">
+                <span>{statusBannerText}</span>
+                {diagnostics && diagnostics.length > 0 ? (
+                  <span>{diagnostics.map((d) => d.code).join(' · ')}</span>
+                ) : null}
+              </div>
+            ) : null}
+
+            <div className={styles.infoDivider} />
+
+            <div className={styles.sessionIdRow}>
+              <code className={styles.sessionIdCode}>{props.session.sessionId}</code>
+              <button
+                type="button"
+                className={styles.cardActionBtn}
+                onClick={() => {
+                  void navigator.clipboard.writeText(props.session!.sessionId).then(() => {
+                    notify(`已复制会话 ID: ${props.session!.sessionId}`);
+                  });
+                }}
+              >
+                <Copy size={12} aria-hidden="true" />
+                <span>复制</span>
+              </button>
+            </div>
+          </div>
+        ) : null}
+
+        <ConfirmDialog
+          open={deleteDefectId !== null}
+          title="删除缺陷标记？"
+          description="删除后将同步移除该标记并重算保护时间区间。"
+          confirmLabel="删除标记"
+          cancelLabel="取消"
+          busy={busy}
+          onCancel={() => setDeleteDefectId(null)}
+          onConfirm={() => {
+            const id = deleteDefectId;
+            setDeleteDefectId(null);
+            if (id) void handleDeleteDefectMark(id);
+          }}
+        />
+
+        <ReviewReproModal
+          isOpen={isReproModalOpen}
+          reproText={reproText}
+          sessionName={props.session?.name || props.session?.sessionId}
+          defectNote={note}
+          expected={expected}
+          actual={actual}
+          defectSeverity={severity}
+          operations={windowedOperations}
+          onClose={() => setIsReproModalOpen(false)}
+          onCopy={(copied) => {
+            const textToCopy = copied ?? reproText;
+            void navigator.clipboard.writeText(textToCopy).then(() => {
+              notify('已复制复现步骤文本');
+            });
+          }}
+        />
+      </section>
+    );
+  }
+
+  /* ---- STANDALONE MODE (used by isolated unit tests) ---- */
   return (
     <section className={styles.panel} data-ui-scope="review" aria-label="记录与回顾">
       <ReviewSessionInfoCard

@@ -3,81 +3,47 @@
   min-height: 0;
 }
 
-.evidenceLayout {
-  display: flex;
+.canvasPanel {
+  position: relative;
+  flex: 1 1 auto;
   height: 100%;
   min-height: 0;
   overflow: hidden;
-}
-
-.evidenceMain {
-  flex: 1 1 auto;
-  min-width: 0;
-  height: 100%;
-  overflow: hidden;
   display: flex;
   flex-direction: column;
 }
 
-.evidenceSplit {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(360px, 1fr);
-  overflow: hidden;
-}
-
-.evidenceSingle {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  overflow: hidden;
-}
-
-.evidencePlayerPane {
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.evidenceReviewPane {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  min-height: 0;
-  border-left: 1px solid var(--border-subtle);
-  background: var(--bg-canvas);
-  overflow: hidden;
-}
-
-.evidenceReviewBar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-4);
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-surface-1);
-  flex-shrink: 0;
-}
-
-.evidenceReviewTitle {
-  font-size: var(--text-xs);
-  font-weight: 600;
+.topStreamSelect {
+  height: 26px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-full);
+  background: var(--control-bg);
   color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  cursor: pointer;
 }
 
-@media (max-width: 1200px) {
-  .evidenceSplit {
-    grid-template-columns: 1fr;
-    grid-template-rows: minmax(240px, 0.9fr) minmax(0, 1.1fr);
-  }
+.topStreamSelect:hover {
+  color: var(--text-primary);
+  background: var(--control-bg-hover);
+}
 
-  .evidenceReviewPane {
-    border-left: none;
-    border-top: 1px solid var(--border-subtle);
-  }
+.reviewSheet {
+  position: absolute;
+  right: 12px;
+  top: 10px;
+  bottom: 12px;
+  width: 340px;
+  max-width: calc(100% - 24px);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  background: var(--bg-glass);
+  backdrop-filter: blur(16px);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+  z-index: 48;
+  display: flex;
+  flex-direction: column;
 }

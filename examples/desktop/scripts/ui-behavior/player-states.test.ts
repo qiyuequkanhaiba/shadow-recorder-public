@@ -620,28 +620,23 @@ async function testEvidenceDualPaneLinkedReviewKeepsVideoMounted(): Promise<void
   const { container } = render(React.createElement(RecorderPage));
   await flushMicrotasks();
 
-  await act(async () => {
-    fireEvent.click(document.getElementById('tab-evidence')!);
-  });
-  await flushMicrotasks();
-
   const videoBefore = container.querySelector('video') as HTMLVideoElement | null;
-  assert.ok(videoBefore, 'history player <video> must mount in evidence tab');
+  assert.ok(videoBefore, 'unified player <video> must mount in main single-canvas view');
   Object.defineProperty(videoBefore, 'duration', { configurable: true, value: 10 });
   await act(async () => {
     fireEvent.loadedMetadata(videoBefore);
   });
   await flushMicrotasks();
 
-  const semanticBtn = screen.getByRole('button', { name: /语义步骤/ });
+  const reviewBtn = screen.getByRole('button', { name: '审查' });
   await act(async () => {
-    fireEvent.click(semanticBtn);
+    fireEvent.click(reviewBtn);
   });
   await flushMicrotasks();
 
   assert.ok(screen.getByRole('button', { name: '收起审查' }));
   const videoAfterOpen = container.querySelector('video') as HTMLVideoElement | null;
-  assert.equal(videoAfterOpen, videoBefore, 'toggling split review pane must not unmount <video>');
+  assert.equal(videoAfterOpen, videoBefore, 'toggling slide-over review sheet must not unmount <video>');
 
   const opRow = container.querySelector('[data-operation-id="op-split-1"]') as HTMLElement;
   assert.ok(opRow);

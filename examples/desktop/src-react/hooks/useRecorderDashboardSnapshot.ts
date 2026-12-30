@@ -230,7 +230,11 @@ export function useRecorderDashboardSnapshot(
         nextVideoStreams = candidateStreams;
       }
 
-      if (input.playbackFocus?.sessionId && candidate.sessionId === input.playbackFocus.sessionId) {
+      if (
+        (preferredSessionId && candidate.sessionId === preferredSessionId)
+        || (selectedSessionIdRef.current && candidate.sessionId === selectedSessionIdRef.current)
+        || (input.playbackFocus?.sessionId && candidate.sessionId === input.playbackFocus.sessionId)
+      ) {
         nextPlaybackSession = candidate;
         nextVideoStreams = candidateStreams;
         break;

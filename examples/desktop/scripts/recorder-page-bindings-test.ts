@@ -58,12 +58,12 @@ function testCreateTuningAdvisorInput(): void {
 function testRecorderPageMountsRecordingReviewPanel(): void {
   const source = readFileSync(new URL('../src-react/pages/RecorderPage.tsx', import.meta.url), 'utf8');
 
-  assert.ok(source.includes('id="panel-evidence"'));
-  assert.ok(source.includes('aria-labelledby="tab-evidence"'));
-  assert.ok(source.includes('<HistorySessionPanel'));
+  assert.ok(source.includes('id="panel-main"'));
+  assert.ok(source.includes('<RecorderPlaybackStage'));
+  assert.ok(source.includes('<SessionListRail'));
   assert.ok(source.includes('<RecordingReviewPanel'));
-  assert.ok(source.includes('const historySession = dashboard.selectedSession ?? dashboard.activeSession'));
-  assert.ok(source.includes('session={historySession}'));
+  assert.ok(source.includes('const currentSession = dashboard.selectedSession ?? dashboard.playbackSession ?? dashboard.activeSession'));
+  assert.ok(source.includes('session={currentSession}'));
   assert.ok(source.includes('dashboard.deleteSessions'));
 }
 function testDefectEvidenceBridgeIsWired(): void {

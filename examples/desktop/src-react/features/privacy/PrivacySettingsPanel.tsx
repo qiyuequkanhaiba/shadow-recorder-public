@@ -6,7 +6,7 @@ import type {
   RecorderMaskRegionPayload,
 } from '../../../types/contracts';
 import { isSemanticRecordingEnabled } from '../../lib/recorder-page-bindings';
-import { Button, Field, NumericField, TextareaField } from '../../ui';
+import { Badge, Button, Field, NumericField, TextareaField } from '../../ui';
 import styles from '../settings/SettingsSection.module.css';
 
 type PrivacySettingsPanelProps = {
@@ -34,8 +34,9 @@ function normalizeSignedInt(value: string): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function resolveMaskRegion(config: RecorderConfigPayload): RecorderMaskRegionPayload {
-  const [region] = Array.isArray(config.maskRegions) ? config.maskRegions : [];
+function resolveMaskRegion(config: RecorderConfigPayload, index = 0): RecorderMaskRegionPayload {
+  const regions = Array.isArray(config.maskRegions) ? config.maskRegions : [];
+  const region = regions[index];
   return {
     x: Number.isFinite(region?.x) ? Math.trunc(region!.x) : 0,
     y: Number.isFinite(region?.y) ? Math.trunc(region!.y) : 0,
@@ -48,8 +49,10 @@ function resolveMaskRegion(config: RecorderConfigPayload): RecorderMaskRegionPay
 }
 
 export function PrivacySettingsPanel(props: PrivacySettingsPanelProps) {
-  const maskRegion = resolveMaskRegion(props.config);
   const allMaskRegions = Array.isArray(props.config.maskRegions) ? props.config.maskRegions : [];
+  const [activeMaskIndex, setActiveMaskIndex] = useState(0);
+  const safeMaskIndex = allMaskRegions.length > 0 ? Math.min(activeMaskIndex, allMaskRegions.length - 1) : 0;
+  const maskRegion = resolveMaskRegion(props.config, safeMaskIndex);
   const semanticRecordingEnabled = isSemanticRecordingEnabled(props.config);
   const [visibleWindows, setVisibleWindows] = useState<
     Array<{ id: string; windowTitle: string; displayId?: string }>
@@ -70,11 +73,19 @@ export function PrivacySettingsPanel(props: PrivacySettingsPanelProps) {
 
   function updateMaskRegion(nextRegion: RecorderMaskRegionPayload): void {
     props.setConfig((current) => {
-      const existingRegions = Array.isArray(current.maskRegions) ? current.maskRegions : [];
+      const existingRegions = Array.isArray(current.maskRegions) ? [...current.maskRegions] : [];
+      if (existingRegions.length === 0) {
+        return {
+          ...current,
+          maskRegions: [nextRegion],
+        };
+      }
+      const targetIndex = Math.min(safeMaskIndex, existingRegions.length - 1);
+      existingRegions[targetIndex] = nextRegion;
       return {
         ...current,
-        // Preserve secondary mask regions when editing the primary mask inline.
-        maskRegions: [nextRegion, ...existingRegions.slice(1)],
+        // Preserve all other mask regions when editing the selected mask inline.
+        maskRegions: existingRegions,
       };
     });
   }
@@ -372,15 +383,29 @@ export function PrivacySettingsPanel(props: PrivacySettingsPanelProps) {
                     </small>
                   </span>
                 </label>
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  icon={<Trash2 size={13} aria-hidden="true" />}
-                  aria-label={`删除遮罩 ${idx + 1}`}
-                  onClick={() => removeMaskRegionAt(idx)}
-                >
-                  删除
-                </Button>
+                <div className={styles.actionRow}>
+                  {idx === safeMaskIndex ? (
+                    <Badge tone="accent">编辑中</Badge>
+                  ) : (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      aria-label={`编辑遮罩 ${idx + 1}`}
+                      onClick={() => setActiveMaskIndex(idx)}
+                    >
+                      编辑
+                    </Button>
+                  )}
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    icon={<Trash2 size={13} aria-hidden="true" />}
+                    aria-label={`删除遮罩 ${idx + 1}`}
+                    onClick={() => removeMaskRegionAt(idx)}
+                  >
+                    删除
+                  </Button>
+                </div>
               </div>
             ))}
           </div>

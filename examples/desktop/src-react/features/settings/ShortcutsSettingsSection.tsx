@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { Dispatch, SetStateAction } from 'react';
 
 import type { RecorderConfigPayload } from '../../../types/contracts';
@@ -110,24 +110,6 @@ function ScreenshotShortcutField(props: {
 }
 
 export function ShortcutsSettingsSection(props: ShortcutsSettingsSectionProps) {
-  const [screenshotHistory, setScreenshotHistory] = useState<
-    Array<{
-      id: string;
-      createdAtMs: number;
-      width: number;
-      height: number;
-      thumbnailDataUrl?: string;
-    }>
-  >([]);
-
-  useEffect(() => {
-    void window.reqcaseShadowRecorder.listScreenshotHistory?.().then((items) => {
-      if (Array.isArray(items)) {
-        setScreenshotHistory(items);
-      }
-    });
-  }, []);
-
   return (
     <section className={styles.pane} aria-label="快捷键">
       <header className={styles.header}>
@@ -391,27 +373,6 @@ export function ShortcutsSettingsSection(props: ShortcutsSettingsSectionProps) {
               打开截图目录
             </Button>
           </div>
-
-          {screenshotHistory.length > 0 ? (
-            <ul className={styles.fieldSpan + ' ' + styles.historyList}>
-              {screenshotHistory.slice(0, 8).map((item) => (
-                <li key={item.id}>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => {
-                      void window.reqcaseShadowRecorder.pinScreenshotHistory?.(item.id);
-                    }}
-                  >
-                    {item.thumbnailDataUrl ? (
-                      <img src={item.thumbnailDataUrl} alt="" className={styles.historyThumb} />
-                    ) : null}
-                    <span>贴上 {item.width}×{item.height}</span>
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
         </div>
       </div>
 

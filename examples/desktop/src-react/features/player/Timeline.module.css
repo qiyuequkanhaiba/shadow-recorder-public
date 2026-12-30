@@ -1,8 +1,8 @@
 /* Workbench three-track timeline dock. Token-only colors. */
 
 .dock {
-  height: 168px;
-  min-height: 148px;
+  height: 148px;
+  min-height: 132px;
   max-height: 168px;
   flex-shrink: 0;
   display: flex;
@@ -12,6 +12,39 @@
   background: var(--bg-surface-1);
   border-top: 1px solid var(--border-default);
   user-select: none;
+}
+
+.floatingDock {
+  width: 100%;
+  max-width: 760px;
+  height: 138px;
+  min-height: 138px;
+  border: 1px solid var(--border-default);
+  border-radius: 14px;
+  background: var(--bg-glass);
+  backdrop-filter: blur(16px);
+  box-shadow: var(--shadow-lg);
+  pointer-events: auto;
+}
+
+.miniTextBtn {
+  height: 22px;
+  padding: 0 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  cursor: pointer;
+}
+
+.miniTextBtn:hover {
+  background: var(--control-bg-hover);
+  color: var(--text-primary);
 }
 
 /* Header */

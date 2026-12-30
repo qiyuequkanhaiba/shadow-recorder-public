@@ -41,6 +41,7 @@ export type RecordingReviewPanelProps = {
   session: TestSessionState | null;
   isRecording: boolean;
   enabled?: boolean;
+  semanticEnabled?: boolean;
   preWindowSeconds?: number;
   postWindowSeconds?: number;
   currentWallClockMs?: number | null;
@@ -619,6 +620,7 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
 
   /* ---- SINGLE-COLUMN SLIDE-OVER SHEET MODE ---- */
   if (props.sheetMode) {
+    const isSemanticEnabled = props.semanticEnabled ?? props.enabled;
     const canEditMeta = capabilities?.canEditMeta !== false;
     const canMark = Boolean(props.enabled && sessionId && capabilities?.canMarkDefect !== false);
     const canExport = Boolean(props.enabled && sessionId && capabilities?.canExportPack !== false);
@@ -662,6 +664,19 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
 
         {capabilities?.readOnlyReason ? (
           <div className={styles.sheetNoticeWarn} role="status">{capabilities.readOnlyReason}</div>
+        ) : null}
+
+        {defect && (sheetTab === 'steps' || sheetTab === 'defects') ? (
+          <div className={styles.sheetFilterBanner} role="status">
+            <span>已按缺陷时间窗过滤</span>
+            <button
+              type="button"
+              className={styles.textLinkBtn}
+              onClick={() => { void handleClearDefect(); }}
+            >
+              显示全部步骤
+            </button>
+          </div>
         ) : null}
 
         {sheetTab === 'steps' ? (
@@ -931,7 +946,7 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
               </div>
               <div className={styles.infoMetaRow}>
                 <span>语义记录</span>
-                <strong>{props.enabled ? '已开启' : '未开启'}</strong>
+                <strong>{isSemanticEnabled ? '已开启' : '未开启'}</strong>
               </div>
               {props.encoderSummary ? (
                 <div className={styles.infoMetaRow}>
@@ -953,7 +968,7 @@ export function RecordingReviewPanel(props: RecordingReviewPanelProps) {
               ) : null}
             </div>
 
-            {!props.enabled && props.onOpenSettings ? (
+            {!isSemanticEnabled && props.onOpenSettings ? (
               <Button variant="secondary" size="sm" onClick={props.onOpenSettings}>
                 开启语义记录设置
               </Button>

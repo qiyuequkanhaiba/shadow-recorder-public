@@ -76,7 +76,7 @@ export type RecorderPlaybackStageProps = {
   availableDisplays?: TestSessionDisplayTarget[];
   onCurrentWallClockChange?: (wallClockMs: number | null) => void;
   onOpenReviewSheet?: (tab: 'steps' | 'defects' | 'info') => void;
-  externalSelectionRange?: { startMs: number; endMs: number } | null;
+  externalSelectionRange?: { startMs: number; endMs: number; seq?: number } | null;
   onTimelineSelectionChange?: (wallRange: { startMs: number; endMs: number } | null) => void;
   selectedStreamIdOverride?: string | null;
   onStreamOptionsChange?: (options: Array<{ streamId: string; displayLabel: string }>, activeStreamId: string | null) => void;
@@ -119,20 +119,13 @@ export function RecorderPlaybackStage(props: RecorderPlaybackStageProps) {
     matchedSegments: props.matchedSegments,
     videoStreams: props.videoStreams,
   });
-  const { continuousSegments, activeStreamId, selectedStream } = streams;
-
-  useEffect(() => {
-    if (
-      props.selectedStreamIdOverride &&
-      props.selectedStreamIdOverride !== streams.activeStreamId
-    ) {
-      streams.setSelectedStreamId(props.selectedStreamIdOverride);
-    }
-  }, [props.selectedStreamIdOverride, streams]);
-
-  useEffect(() => {
-    props.onStreamOptionsChange?.(streams.availablePlaybackStreams, streams.activeStreamId);
-  }, [props.onStreamOptionsChange, streams.activeStreamId, streams.availablePlaybackStreams]);
+  const {
+    continuousSegments,
+    activeStreamId,
+    selectedStream,
+    availablePlaybackStreams,
+    setSelectedStreamId,
+  } = streams;
 
   const playback = useContinuousPlayback({
     controller,
@@ -148,6 +141,29 @@ export function RecorderPlaybackStage(props: RecorderPlaybackStageProps) {
   const { globalPlaybackMs, isPlaybackRunning, activeContinuousSegment, totalDurationMs, seekToPlaybackTime } =
     playback;
 
+  const resetPlaybackRef = useRef(playback.resetPlayback);
+  resetPlaybackRef.current = playback.resetPlayback;
+  const seekToPlaybackTimeRef = useRef(seekToPlaybackTime);
+  seekToPlaybackTimeRef.current = seekToPlaybackTime;
+  const continuousSegmentsRef = useRef(continuousSegments);
+  continuousSegmentsRef.current = continuousSegments;
+  const lastAppliedExternalRangeRef = useRef<{ startMs: number; endMs: number; seq?: number } | null>(null);
+  const wasPlayingBeforePlayheadScrubRef = useRef(false);
+
+  useEffect(() => {
+    if (
+      props.selectedStreamIdOverride &&
+      props.selectedStreamIdOverride !== activeStreamId
+    ) {
+      setSelectedStreamId(props.selectedStreamIdOverride);
+      resetPlaybackRef.current();
+    }
+  }, [props.selectedStreamIdOverride, activeStreamId, setSelectedStreamId]);
+
+  useEffect(() => {
+    props.onStreamOptionsChange?.(availablePlaybackStreams, activeStreamId);
+  }, [props.onStreamOptionsChange, activeStreamId, availablePlaybackStreams]);
+
   const { controlsVisible, scheduleHideControls, revealControls } = useAutoHideControls(
     isFullscreen,
     isPlaybackRunning,
@@ -157,23 +173,25 @@ export function RecorderPlaybackStage(props: RecorderPlaybackStageProps) {
     setTimelineSelection(null);
   }, [currentSessionId]);
 
-  // Apply external selection range (e.g., from Defects tab "设为选区")
+  // Apply external selection range ONCE per explicit request (e.g., from Defects tab "设为选区")
   useEffect(() => {
     const ext = props.externalSelectionRange;
-    if (!ext || continuousSegments.length === 0) return;
+    const segments = continuousSegmentsRef.current;
+    if (!ext || segments.length === 0 || ext === lastAppliedExternalRangeRef.current) return;
+    lastAppliedExternalRangeRef.current = ext;
     const toPlayback = (wallMs: number): number => {
-      const exact = continuousSegments.find((s) => wallMs >= s.startedAtMs && wallMs <= s.endedAtMs);
+      const exact = segments.find((s) => wallMs >= s.startedAtMs && wallMs <= s.endedAtMs);
       if (exact) {
         return exact.accumulatedStartMs + clampNumber(wallMs - exact.startedAtMs, 0, Math.max(exact.durationMs, 0));
       }
-      if (wallMs < continuousSegments[0]!.startedAtMs) return 0;
-      return continuousSegments.at(-1)!.accumulatedEndMs;
+      if (wallMs < segments[0]!.startedAtMs) return 0;
+      return segments.at(-1)!.accumulatedEndMs;
     };
     const inMs = toPlayback(ext.startMs);
     const outMs = toPlayback(ext.endMs);
     setTimelineSelection({ inPlaybackMs: Math.min(inMs, outMs), outPlaybackMs: Math.max(inMs, outMs) });
-    seekToPlaybackTime(Math.min(inMs, outMs));
-  }, [continuousSegments, props.externalSelectionRange, seekToPlaybackTime]);
+    seekToPlaybackTimeRef.current(Math.min(inMs, outMs));
+  }, [continuousSegments.length, props.externalSelectionRange]);
 
   // Report current wall clock timestamp for Review Sheet sync
   useEffect(() => {
@@ -393,11 +411,23 @@ export function RecorderPlaybackStage(props: RecorderPlaybackStageProps) {
 
   const handleSelectAction = useCallback((event: TestSessionTimelineEvent, playbackMs: number) => {
     setSelectedItem({ type: 'action', event, playbackMs });
+    props.onPlaybackFocusChange?.({
+      eventId: event.eventId,
+      sessionId: event.sessionId,
+      occurredAtMs: event.occurredAtMs,
+      displayId: event.displayId,
+    });
     props.onOpenReviewSheet?.('steps');
   }, [props]);
 
   const handleSelectDefect = useCallback((event: TestSessionTimelineEvent, playbackMs: number) => {
     setSelectedItem({ type: 'defect', event, playbackMs });
+    props.onPlaybackFocusChange?.({
+      eventId: event.eventId,
+      sessionId: event.sessionId,
+      occurredAtMs: event.occurredAtMs,
+      displayId: event.displayId,
+    });
     props.onOpenReviewSheet?.('defects');
   }, [props]);
 
@@ -547,10 +577,27 @@ export function RecorderPlaybackStage(props: RecorderPlaybackStageProps) {
               preWindowSeconds={preWindowSeconds}
               postWindowSeconds={postWindowSeconds}
               selection={timelineSelection}
+              onSelectionChange={setTimelineSelection}
+              isLoopingSelection={isLoopingSelection}
+              onToggleLoopSelection={handleToggleLoopSelection}
               proTimelineOpen={proTimelineOpen}
-              onSeekToMs={(timeMs) => {
+              onSeekToMs={(timeMs, options) => {
                 if (blockWhileLiveWriting() || continuousSegments.length === 0) return;
-                seekToPlaybackTime(timeMs);
+                seekToPlaybackTime(timeMs, options);
+              }}
+              onScrubStart={(kind) => {
+                if (kind === 'playhead') {
+                  wasPlayingBeforePlayheadScrubRef.current = playback.isPlaybackRunning;
+                } else {
+                  wasPlayingBeforePlayheadScrubRef.current = false;
+                }
+                playback.setIsPlaybackRunning(false);
+              }}
+              onScrubEnd={(kind) => {
+                if (kind === 'playhead' && wasPlayingBeforePlayheadScrubRef.current) {
+                  wasPlayingBeforePlayheadScrubRef.current = false;
+                  playback.setIsPlaybackRunning(true);
+                }
               }}
               onSelectAction={handleSelectAction}
               onSelectDefect={handleSelectDefect}

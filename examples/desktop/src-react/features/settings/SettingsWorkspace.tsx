@@ -118,6 +118,12 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps) {
     onSelectNav?.(tab);
   };
 
+  useEffect(() => {
+    if (activeNav === 'recording') {
+      setMoreCaptureOpen(true);
+    }
+  }, [activeNav]);
+
   const applyConfigRef = useRef(onApplyConfig);
   const canSaveShortcutRef = useRef(unsavedCount > 0 && !busy);
   useEffect(() => {
@@ -225,7 +231,7 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps) {
                   ) : (
                     <ChevronDown size={14} aria-hidden="true" />
                   )}
-                  <span>更多选项（时长、防抖、保留策略、磁盘阈值）</span>
+                  <span>录制参数与存储策略（时长、档位、鼠标、保留策略、磁盘阈值）</span>
                 </button>
                 {moreCaptureOpen ? (
                   <div className={styles.disclosureBody}>
@@ -279,6 +285,14 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps) {
               error={error}
             />
           ) : null}
+
+          {onRestoreDefaults ? (
+            <div className={styles.resetFooter}>
+              <Button variant="ghost" size="sm" disabled={busy} onClick={() => setRestoreConfirmOpen(true)}>
+                恢复默认
+              </Button>
+            </div>
+          ) : null}
         </div>
       </div>
 
@@ -307,11 +321,6 @@ export function SettingsWorkspace(props: SettingsWorkspaceProps) {
           </div>
 
           <div className={styles.saveBarActions}>
-            {onRestoreDefaults ? (
-              <Button variant="ghost" size="sm" disabled={busy} onClick={() => setRestoreConfirmOpen(true)}>
-                恢复默认
-              </Button>
-            ) : null}
             <Button
               variant="ghost"
               size="sm"

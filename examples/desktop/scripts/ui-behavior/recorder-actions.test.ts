@@ -315,7 +315,7 @@ async function testCase5SaveSuccessAndInFlightEdits(): Promise<void> {
   await flushMicrotasks();
 
   // 改变防抖时间（位于「更多选项」折叠区内）
-  const moreOptionsBtn = screen.getByRole('button', { name: /更多选项/ });
+  const moreOptionsBtn = screen.getByRole('button', { name: /录制参数与存储策略/ });
   await act(async () => {
     fireEvent.click(moreOptionsBtn);
   });
@@ -358,7 +358,7 @@ async function testCase5SaveSuccessAndInFlightEdits(): Promise<void> {
   assert.ok(screen.getByText('配置已同步'));
 
   // 展开「更多选项」测试在途保存时用户又修改：延迟 setConfig 完成
-  const moreOptionsBtn2 = screen.queryByRole('button', { name: /更多选项/ });
+  const moreOptionsBtn2 = screen.queryByRole('button', { name: /录制参数与存储策略/ });
   if (moreOptionsBtn2 && moreOptionsBtn2.getAttribute('aria-expanded') === 'false') {
     await act(async () => {
       fireEvent.click(moreOptionsBtn2);
@@ -414,7 +414,7 @@ async function testCase6SetConfigRejectionAndDiscard(): Promise<void> {
   });
   await flushMicrotasks();
 
-  const moreOptionsBtn = screen.getByRole('button', { name: /更多选项/ });
+  const moreOptionsBtn = screen.getByRole('button', { name: /录制参数与存储策略/ });
   await act(async () => {
     fireEvent.click(moreOptionsBtn);
   });
@@ -472,7 +472,7 @@ async function testCase7SetConfigSucceedsThenStartFails(): Promise<void> {
   });
   await flushMicrotasks();
 
-  const moreOptionsBtn = screen.getByRole('button', { name: /更多选项/ });
+  const moreOptionsBtn = screen.getByRole('button', { name: /录制参数与存储策略/ });
   await act(async () => {
     fireEvent.click(moreOptionsBtn);
   });
@@ -2023,10 +2023,391 @@ function testOptionalAudioDefaultOffPrivacyConsentGate(): void {
   cleanup();
 }
 
+async function testRibbonDragSelectAndTrimHandlesExportRange(): Promise<void> {
+  const seg1 = createMockVideoSegment({
+    segmentId: 'drag-seg-1',
+    sessionId: 'hist-drag-1',
+    streamId: 'stream-drag',
+    startedAtMs: 1_700_000_000_000,
+    endedAtMs: 1_700_000_020_000,
+    durationMs: 20_000,
+    isPlayable: true,
+    playbackUrl: 'file:///mock/drag-seg-1.mp4',
+  });
+  const bridge = installMockShadowRecorderBridge({
+    activeSession: createMockSession({
+      sessionId: 'hist-drag-1',
+      name: '拖选测试会话',
+      status: 'stopped',
+      startedAtMs: 1_700_000_000_000,
+      endedAtMs: 1_700_000_020_000,
+      updatedAtMs: 1_700_000_020_000,
+    }),
+    videoSegments: [seg1],
+  });
+
+  render(React.createElement(RecorderPage));
+  await flushMicrotasks();
+
+  const ribbon = document.querySelector('[data-ribbon-track]') as HTMLElement | null;
+  assert.ok(ribbon, 'Expected floating ribbon track [data-ribbon-track]');
+  ribbon.getBoundingClientRect = () => ({
+    left: 0,
+    top: 0,
+    right: 200,
+    bottom: 24,
+    width: 200,
+    height: 24,
+    x: 0,
+    y: 0,
+    toJSON: () => ({}),
+  });
+
+  // Drag from 20% (4s) to 60% (12s)
+  await act(async () => {
+    fireEvent.pointerDown(ribbon, { button: 0, clientX: 40, pointerId: 1 });
+    fireEvent.pointerMove(ribbon, { button: 0, clientX: 120, pointerId: 1 });
+    fireEvent.pointerUp(ribbon, { button: 0, clientX: 120, pointerId: 1 });
+  });
+  await flushMicrotasks();
+
+  const inHandle = screen.getByRole('slider', { name: '拖拽微调入点' });
+  const outHandle = screen.getByRole('slider', { name: '拖拽微调出点' });
+  assert.ok(inHandle);
+  assert.ok(outHandle);
+  assert.ok(screen.getByRole('button', { name: '导出选区' }));
+
+  // Drag out handle to 80% (16s)
+  await act(async () => {
+    fireEvent.pointerDown(outHandle, { button: 0, clientX: 120, pointerId: 2 });
+    fireEvent.pointerMove(outHandle, { button: 0, clientX: 160, pointerId: 2 });
+    fireEvent.pointerUp(outHandle, { button: 0, clientX: 160, pointerId: 2 });
+  });
+  await flushMicrotasks();
+
+  const exportBtn = screen.getByRole('button', { name: '导出选区' });
+  await act(async () => {
+    fireEvent.click(exportBtn);
+  });
+  await flushMicrotasks();
+
+  const calls = bridge.callsFor('exportTestSessionEvidence');
+  assert.equal(calls.length, 1);
+  const arg = calls[0]?.args[0] as { range?: { startMs: number; endMs: number } };
+  assert.deepEqual(arg?.range, {
+    startMs: 1_700_000_004_000,
+    endMs: 1_700_000_016_000,
+  });
+  cleanup();
+}
+
+async function testSettingsRestoreDefaultsAlwaysVisibleWithoutUnsaved(): Promise<void> {
+  installMockShadowRecorderBridge();
+  render(React.createElement(RecorderPage));
+  await flushMicrotasks();
+
+  const settingsBtn = screen.getByRole('button', { name: '偏好设置' });
+  await act(async () => {
+    fireEvent.click(settingsBtn);
+  });
+  await flushMicrotasks();
+
+  const restoreBtn = screen.getByRole('button', { name: '恢复默认' });
+  await act(async () => {
+    fireEvent.click(restoreBtn);
+  });
+  await flushMicrotasks();
+
+  assert.ok(screen.getByRole('dialog'));
+  assert.ok(screen.getByText('恢复默认配置'));
+  cleanup();
+}
+
+async function testReviewInfoTabReflectsSemanticDisabledState(): Promise<void> {
+  installMockShadowRecorderBridge({
+    activeSession: createMockSession({
+      sessionId: 'hist-sem-off',
+      name: '语义关闭会话',
+      status: 'stopped',
+    }),
+    settings: {
+      config: {
+        ...DEFAULT_CONFIG,
+        semanticRecordingEnabled: false,
+        defectEvidenceEnabled: false,
+      },
+    },
+  });
+
+  render(React.createElement(RecorderPage));
+  await flushMicrotasks();
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '审查' }));
+  });
+  await flushMicrotasks();
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole('tab', { name: '信息' }));
+  });
+  await flushMicrotasks();
+
+  assert.ok(screen.getByText('未开启'));
+  assert.ok(screen.getByRole('button', { name: '开启语义记录设置' }));
+  cleanup();
+}
+
+async function testExternalDefectRangeAppliedOnceNotOverwrittenByDrag(): Promise<void> {
+  const seg1 = createMockVideoSegment({
+    segmentId: 'ext-seg-1',
+    sessionId: 'hist-ext-1',
+    streamId: 'stream-ext',
+    startedAtMs: 1_700_000_000_000,
+    endedAtMs: 1_700_000_020_000,
+    durationMs: 20_000,
+    isPlayable: true,
+    playbackUrl: 'file:///mock/ext-seg-1.mp4',
+  });
+  const bridge = installMockShadowRecorderBridge({
+    activeSession: createMockSession({
+      sessionId: 'hist-ext-1',
+      name: '缺陷选区会话',
+      status: 'stopped',
+      startedAtMs: 1_700_000_000_000,
+      endedAtMs: 1_700_000_020_000,
+      updatedAtMs: 1_700_000_020_000,
+    }),
+    videoSegments: [seg1],
+  });
+  (window as any).reqcaseShadowRecorder.listTestDefectMarks = async () => [
+    {
+      schemaVersion: 1,
+      defectId: 'def-ext-1',
+      sessionId: 'hist-ext-1',
+      severity: 'major',
+      note: '测试缺陷窗口',
+      markedAtMs: 1_700_000_007_000,
+      windowStartMs: 1_700_000_004_000,
+      windowEndMs: 1_700_000_010_000,
+      preWindowSeconds: 3,
+      postWindowSeconds: 3,
+      stepCount: 2,
+      createdAtMs: 1_700_000_007_000,
+      updatedAtMs: 1_700_000_007_000,
+    },
+  ];
+
+  render(React.createElement(RecorderPage));
+  await flushMicrotasks();
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '审查' }));
+  });
+  await flushMicrotasks();
+  await act(async () => {
+    fireEvent.click(screen.getByRole('tab', { name: '缺陷' }));
+  });
+  await flushMicrotasks();
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '设为选区' }));
+  });
+  await flushMicrotasks();
+
+  const ribbon = document.querySelector('[data-ribbon-track]') as HTMLElement;
+  ribbon.getBoundingClientRect = () => ({
+    left: 0,
+    top: 0,
+    right: 200,
+    bottom: 24,
+    width: 200,
+    height: 24,
+    x: 0,
+    y: 0,
+    toJSON: () => ({}),
+  });
+
+  const outHandle = screen.getByRole('slider', { name: '拖拽微调出点' });
+  await act(async () => {
+    fireEvent.pointerDown(outHandle, { button: 0, clientX: 100, pointerId: 3 });
+    fireEvent.pointerMove(outHandle, { button: 0, clientX: 160, pointerId: 3 });
+    fireEvent.pointerUp(outHandle, { button: 0, clientX: 160, pointerId: 3 });
+  });
+  await flushMicrotasks();
+
+  await act(async () => {
+    bridge.emitSessionsChanged('background-refresh');
+  });
+  await flushMicrotasks();
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '导出选区' }));
+  });
+  await flushMicrotasks();
+
+  const calls = bridge.callsFor('exportTestSessionEvidence');
+  assert.equal(calls.length, 1);
+  const arg = calls[0]?.args[0] as { range?: { startMs: number; endMs: number } };
+  assert.deepEqual(arg?.range, {
+    startMs: 1_700_000_004_000,
+    endMs: 1_700_000_016_000,
+  });
+  cleanup();
+}
+
+async function testSessionSwitchClearsPlaybackFocusAndStaysOnSelectedSession(): Promise<void> {
+  const bridge = installMockShadowRecorderBridge({
+    sessions: [
+      createMockSession({
+        sessionId: 'session-focus-a',
+        name: '会话A',
+        status: 'stopped',
+        startedAtMs: 1_700_000_010_000,
+        updatedAtMs: 1_700_000_020_000,
+      }),
+      createMockSession({
+        sessionId: 'session-focus-b',
+        name: '会话B',
+        status: 'stopped',
+        startedAtMs: 1_700_000_000_000,
+        updatedAtMs: 1_700_000_005_000,
+      }),
+    ],
+  });
+  (window as any).reqcaseShadowRecorder.getTestSessionOperations = async (arg: { sessionId: string }) => {
+    if (arg.sessionId === 'session-focus-a') {
+      return {
+        items: [
+          normalizeOperationRecord({
+            operationId: 'op-focus-a-1',
+            sessionId: 'session-focus-a',
+            sequence: 1,
+            startedAtMs: 1_700_000_012_000,
+            endedAtMs: 1_700_000_012_200,
+            title: '点击A按钮',
+            resultSummary: '已响应',
+          }),
+        ],
+        totalCount: 1,
+        reset: true,
+        diagnostics: [],
+      };
+    }
+    return { items: [], totalCount: 0, reset: true, diagnostics: [] };
+  };
+
+  const { container } = render(React.createElement(RecorderPage));
+  await flushMicrotasks();
+
+  // Open Review Sheet and select an operation in Session A -> sets playbackFocus to Session A
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '审查' }));
+  });
+  await flushMicrotasks();
+  const opRow = container.querySelector('[data-operation-id="op-focus-a-1"]') as HTMLElement;
+  assert.ok(opRow);
+  await act(async () => {
+    fireEvent.click(opRow);
+  });
+  await flushMicrotasks();
+
+  // Switch to Session B
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '切换录制会话' }));
+  });
+  await flushMicrotasks();
+  const rowB = container.querySelector('[data-session-id="session-focus-b"]') as HTMLElement;
+  assert.ok(rowB);
+  await act(async () => {
+    fireEvent.click(rowB);
+  });
+  await flushMicrotasks();
+  assert.match(screen.getByRole('button', { name: '切换录制会话' }).textContent ?? '', /会话B/);
+
+  // Emit background refresh -> must stay on Session B
+  await act(async () => {
+    bridge.emitSessionsChanged('after-switch');
+  });
+  await flushMicrotasks();
+  assert.match(screen.getByRole('button', { name: '切换录制会话' }).textContent ?? '', /会话B/);
+  cleanup();
+}
+
+async function testEscapeClosesFloatingSheetsWithoutBreakingDialog(): Promise<void> {
+  installMockShadowRecorderBridge({
+    sessions: [
+      createMockSession({
+        sessionId: 'session-esc-1',
+        name: 'ESC测试会话',
+        status: 'stopped',
+      }),
+    ],
+  });
+  const { container } = render(React.createElement(RecorderPage));
+  await flushMicrotasks();
+
+  // Open Session Sheet and close via Escape
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '切换录制会话' }));
+  });
+  await flushMicrotasks();
+  assert.ok(screen.getByLabelText('录制会话列表'));
+  await act(async () => {
+    fireEvent.keyDown(window, { key: 'Escape' });
+  });
+  await flushMicrotasks();
+  assert.equal(screen.queryByLabelText('录制会话列表'), null);
+
+  // Open Review Sheet and close via Escape
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '审查' }));
+  });
+  await flushMicrotasks();
+  assert.ok(screen.getByLabelText('审查抽屉'));
+  await act(async () => {
+    fireEvent.keyDown(window, { key: 'Escape' });
+  });
+  await flushMicrotasks();
+  assert.equal(screen.queryByLabelText('审查抽屉'), null);
+
+  // When a ConfirmDialog is open inside Session Sheet selection mode, Escape closes only the dialog
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '切换录制会话' }));
+  });
+  await flushMicrotasks();
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '选择模式' }));
+  });
+  await flushMicrotasks();
+  const checkbox = container.querySelector('input[type="checkbox"][aria-label*="选择"]') as HTMLInputElement;
+  assert.ok(checkbox);
+  await act(async () => {
+    fireEvent.click(checkbox);
+  });
+  await flushMicrotasks();
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: /删除所选/ }));
+  });
+  await flushMicrotasks();
+  assert.ok(screen.getByRole('dialog'));
+  await act(async () => {
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+  });
+  await flushMicrotasks();
+  assert.equal(screen.queryByRole('dialog'), null);
+  assert.ok(screen.getByLabelText('录制会话列表'));
+  cleanup();
+}
+
 async function main(): Promise<void> {
   await testRecordPauseResumeStopAndIslandActions();
   await testDeleteNotCalledWithoutConfirmation();
   await testExportRangeAndExportProgressToast();
+  await testRibbonDragSelectAndTrimHandlesExportRange();
+  await testExternalDefectRangeAppliedOnceNotOverwrittenByDrag();
+  await testSessionSwitchClearsPlaybackFocusAndStaysOnSelectedSession();
+  await testEscapeClosesFloatingSheetsWithoutBreakingDialog();
+  await testSettingsRestoreDefaultsAlwaysVisibleWithoutUnsaved();
+  await testReviewInfoTabReflectsSemanticDisabledState();
   await testQuickMarkDefectIncludesSessionId();
   await testCase5SaveSuccessAndInFlightEdits();
   await testCase6SetConfigRejectionAndDiscard();

@@ -120,69 +120,68 @@ export function ShortcutsSettingsSection(props: ShortcutsSettingsSectionProps) {
       </header>
 
       <div className={styles.section}>
+        <div className={styles.checkGrid}>
+          <label className={styles.checkCard}>
+            <input
+              type="checkbox"
+              className={styles.toggleInput}
+              checked={props.config.floatingToolbarEnabled !== false}
+              onChange={(event) => {
+                props.setConfig((current) => ({
+                  ...current,
+                  floatingToolbarEnabled: event.target.checked,
+                }));
+              }}
+            />
+            <span className={styles.toggleCopy}>
+              <strong className={styles.toggleTitle}>{t('config.floatingToolbarEnabled')}</strong>
+              <small className={styles.toggleSub}>{t('config.floatingToolbarEnabledHint')}</small>
+            </span>
+          </label>
+          <label className={styles.checkCard}>
+            <input
+              type="checkbox"
+              className={styles.toggleInput}
+              checked={props.config.systemNotificationsEnabled !== false}
+              onChange={(event) => {
+                props.setConfig((current) => ({
+                  ...current,
+                  systemNotificationsEnabled: event.target.checked,
+                }));
+              }}
+            />
+            <span className={styles.toggleCopy}>
+              <strong className={styles.toggleTitle}>{t('config.systemNotificationsEnabled')}</strong>
+              <small className={styles.toggleSub}>{t('config.systemNotificationsEnabledHint')}</small>
+            </span>
+          </label>
+          <label className={styles.checkCard}>
+            <input
+              type="checkbox"
+              className={styles.toggleInput}
+              checked={props.config.openMainWindowOnShortcutStop === true}
+              onChange={(event) => {
+                props.setConfig((current) => ({
+                  ...current,
+                  openMainWindowOnShortcutStop: event.target.checked,
+                }));
+              }}
+            />
+            <span className={styles.toggleCopy}>
+              <strong className={styles.toggleTitle}>{t('config.openMainWindowOnShortcutStop')}</strong>
+              <small className={styles.toggleSub}>{t('config.openMainWindowOnShortcutStopHint')}</small>
+            </span>
+          </label>
+        </div>
+        {props.config.floatingToolbarEnabled === false && !props.config.shortcutPauseRecording?.trim() ? (
+          <p className={styles.hintText}>
+            {t('config.floatingToolbarPauseHint')}
+          </p>
+        ) : null}
+      </div>
+
+      <div className={styles.section}>
         <div className={styles.fieldGrid}>
-          <div className={styles.fieldSpan}>
-            <label className={styles.toggleLabel}>
-              <input
-                type="checkbox"
-                className={styles.toggleInput}
-                checked={props.config.floatingToolbarEnabled !== false}
-                onChange={(event) => {
-                  props.setConfig((current) => ({
-                    ...current,
-                    floatingToolbarEnabled: event.target.checked,
-                  }));
-                }}
-              />
-              <span className={styles.toggleCopy}>
-                <strong className={styles.toggleTitle}>{t('config.floatingToolbarEnabled')}</strong>
-                <small className={styles.toggleSub}>{t('config.floatingToolbarEnabledHint')}</small>
-              </span>
-            </label>
-          </div>
-          {props.config.floatingToolbarEnabled === false && !props.config.shortcutPauseRecording?.trim() ? (
-            <p className={styles.fieldSpan + ' ' + styles.hintText}>
-              {t('config.floatingToolbarPauseHint')}
-            </p>
-          ) : null}
-          <div className={styles.fieldSpan}>
-            <label className={styles.toggleLabel}>
-              <input
-                type="checkbox"
-                className={styles.toggleInput}
-                checked={props.config.systemNotificationsEnabled !== false}
-                onChange={(event) => {
-                  props.setConfig((current) => ({
-                    ...current,
-                    systemNotificationsEnabled: event.target.checked,
-                  }));
-                }}
-              />
-              <span className={styles.toggleCopy}>
-                <strong className={styles.toggleTitle}>{t('config.systemNotificationsEnabled')}</strong>
-                <small className={styles.toggleSub}>{t('config.systemNotificationsEnabledHint')}</small>
-              </span>
-            </label>
-          </div>
-          <div className={styles.fieldSpan}>
-            <label className={styles.toggleLabel}>
-              <input
-                type="checkbox"
-                className={styles.toggleInput}
-                checked={props.config.openMainWindowOnShortcutStop === true}
-                onChange={(event) => {
-                  props.setConfig((current) => ({
-                    ...current,
-                    openMainWindowOnShortcutStop: event.target.checked,
-                  }));
-                }}
-              />
-              <span className={styles.toggleCopy}>
-                <strong className={styles.toggleTitle}>{t('config.openMainWindowOnShortcutStop')}</strong>
-                <small className={styles.toggleSub}>{t('config.openMainWindowOnShortcutStopHint')}</small>
-              </span>
-            </label>
-          </div>
           <ScreenshotShortcutField
             label={t('config.shortcutStart')}
             value={props.config.shortcutStartRecording}

@@ -47,6 +47,7 @@ export function useContinuousPlayback(input: {
 
   const globalPlaybackMsRef = useRef(0);
   const lastTimeUpdateEmitAtRef = useRef(0);
+  const lastScrubVideoSeekAtRef = useRef(0);
   const playbackPositionRafRef = useRef<number | null>(null);
   const pendingSeekSecondsRef = useRef<number | null>(null);
 
@@ -75,7 +76,10 @@ export function useContinuousPlayback(input: {
     });
   }
 
-  function seekToPlaybackTime(nextPlaybackMs: number): void {
+  function seekToPlaybackTime(
+    nextPlaybackMs: number,
+    options?: { throttleVideo?: boolean },
+  ): void {
     if (continuousSegments.length === 0) return;
     const clampedPlaybackMs = clampNumber(nextPlaybackMs, 0, Math.max(totalDurationMs, 0));
     const nextSegmentIndex = findSegmentIndexForPlaybackTime(continuousSegments, clampedPlaybackMs);
@@ -89,7 +93,15 @@ export function useContinuousPlayback(input: {
     );
 
     if (activeContinuousSegment?.segmentId === targetSegment.segmentId && videoRef.current) {
-      videoRef.current.currentTime = offsetSeconds;
+      const now = performance.now();
+      const deltaSeconds = Math.abs(videoRef.current.currentTime - offsetSeconds);
+      const shouldSkipSeek =
+        deltaSeconds < 0.04 ||
+        (options?.throttleVideo && now - lastScrubVideoSeekAtRef.current < 60);
+      if (!shouldSkipSeek) {
+        videoRef.current.currentTime = offsetSeconds;
+        lastScrubVideoSeekAtRef.current = now;
+      }
     } else {
       pendingSeekSecondsRef.current = offsetSeconds;
       setCurrentSegmentIndex(nextSegmentIndex);

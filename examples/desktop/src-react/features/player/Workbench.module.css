@@ -591,7 +591,7 @@
 .floatingPill {
   pointer-events: auto;
   width: 100%;
-  max-width: 680px;
+  max-width: 760px;
   height: 48px;
   padding: 0 10px;
   border-radius: 16px;
@@ -639,21 +639,76 @@
 
 .eventRibbon {
   flex: 1 1 auto;
-  min-width: 0;
+  min-width: 120px;
   height: 24px;
   border-radius: var(--radius-full);
   background: var(--bg-surface-2);
   position: relative;
-  cursor: pointer;
+  cursor: crosshair;
+  user-select: none;
+  touch-action: none;
+}
+
+.ribbonHoverTooltip {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 6;
 }
 
 .ribbonSelection {
   position: absolute;
   top: 0;
   bottom: 0;
-  border-radius: var(--radius-full);
+  border-radius: var(--radius-sm);
   background: var(--track-selection-bg);
+  border-left: 2px solid var(--track-selection-border);
+  border-right: 2px solid var(--track-selection-border);
   pointer-events: none;
+  z-index: 1;
+}
+
+.ribbonHandle {
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  width: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: ew-resize;
+  pointer-events: auto;
+  z-index: 4;
+}
+
+.ribbonHandleIn {
+  left: -7px;
+}
+
+.ribbonHandleOut {
+  right: -7px;
+}
+
+.ribbonHandleGrip {
+  width: 3px;
+  height: 14px;
+  border-radius: var(--radius-full);
+  background: var(--track-selection-border);
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+.ribbonHandle:hover .ribbonHandleGrip {
+  transform: scaleY(1.2);
 }
 
 .ribbonDefect {
@@ -666,6 +721,7 @@
   border: 1px solid var(--status-warn-border);
   cursor: pointer;
   padding: 0;
+  z-index: 2;
 }
 
 .ribbonDot {
@@ -679,7 +735,7 @@
   background: var(--accent-hover);
   transform: translate(-50%, -50%);
   cursor: pointer;
-  z-index: 2;
+  z-index: 3;
 }
 
 .ribbonDot:hover {
@@ -694,8 +750,31 @@
   border-radius: var(--radius-full);
   background: var(--track-playhead);
   transform: translateX(-50%);
-  pointer-events: none;
-  z-index: 3;
+  pointer-events: auto;
+  cursor: ew-resize;
+  z-index: 5;
+}
+
+.ribbonPlayhead::before {
+  content: "";
+  position: absolute;
+  top: -2px;
+  bottom: -2px;
+  left: 50%;
+  width: 10px;
+  transform: translateX(-50%);
+}
+
+.ribbonPlayhead:hover::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--track-playhead);
+  transform: translate(-50%, -50%);
 }
 
 .selectionChipGroup {
@@ -704,8 +783,48 @@
   gap: 2px;
   border-radius: var(--radius-full);
   background: var(--accent-subtle);
-  padding-right: 2px;
+  padding: 0 2px 0 8px;
   flex-shrink: 0;
+}
+
+.selectionRangeText {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--accent-hover);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  padding-right: 4px;
+}
+
+.exportChipIconBtn {
+  width: 22px;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--accent-hover);
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+}
+
+.exportChipIconBtn:hover {
+  background: var(--control-bg-hover);
+  color: var(--text-primary);
+}
+
+.exportChipIconBtnActive {
+  background: var(--accent-default);
+  color: var(--text-on-accent);
+}
+
+@media (max-width: 720px) {
+  .selectionRangeText {
+    display: none;
+  }
 }
 
 .exportChipBtn {

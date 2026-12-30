@@ -117,7 +117,7 @@ export function useWorkbenchShortcuts(input: {
     const onKeyDown = (event: KeyboardEvent): void => {
       const target = event.target as HTMLElement | null;
       if (target) {
-        const tag = target.tagName.toUpperCase();
+        const tag = target.tagName?.toUpperCase();
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) {
           return;
         }

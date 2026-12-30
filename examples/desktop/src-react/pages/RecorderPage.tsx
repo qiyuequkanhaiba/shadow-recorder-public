@@ -38,6 +38,7 @@ import { useTheme } from '../hooks/useTheme';
 import {
   createRecorderRuntimeInput,
   createTuningAdvisorInput,
+  isSemanticRecordingEnabled,
 } from '../lib/recorder-page-bindings';
 import { DEFAULT_CONFIG } from '../lib/tuning-advisor';
 import { toUiErrorMessage } from '../lib/ui-error';
@@ -76,7 +77,8 @@ export function RecorderPage() {
   const [showIdleLaunchpad, setShowIdleLaunchpad] = useState(false);
   const [reproOpenSeq, setReproOpenSeq] = useState(0);
   const [selectionRange, setSelectionRange] = useState<{ startMs: number; endMs: number } | null>(null);
-  const [externalSelectionRange, setExternalSelectionRange] = useState<{ startMs: number; endMs: number } | null>(null);
+  const [externalSelectionRange, setExternalSelectionRange] = useState<{ startMs: number; endMs: number; seq: number } | null>(null);
+  const externalSelectionSeqRef = useRef(0);
   const [streamOptions, setStreamOptions] = useState<Array<{ streamId: string; displayLabel: string }>>([]);
   const [activeStreamId, setActiveStreamId] = useState<string | null>(null);
   const [streamOverrideId, setStreamOverrideId] = useState<string | null>(null);
@@ -179,6 +181,8 @@ export function RecorderPage() {
     if (ok) {
       setShowIdleLaunchpad(false);
       setSessionSheetOpen(false);
+      setPlaybackFocus(null);
+      setSelectionRange(null);
     }
     return ok;
   }
@@ -249,6 +253,31 @@ export function RecorderPage() {
     return () => window.removeEventListener('mousedown', onPointerDown);
   }, [isSelectionMode, sessionSheetOpen]);
 
+  // Close floating sheets on Escape when no modal dialog or input is active
+  useEffect(() => {
+    if (activeTab !== 'main' || (!sessionSheetOpen && !reviewSheetOpen)) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      const target = event.target as HTMLElement | null;
+      if (target) {
+        const tag = target.tagName?.toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) {
+          return;
+        }
+      }
+      if (document.querySelector('[role="dialog"]')) return;
+      if (sessionSheetOpen) {
+        event.preventDefault();
+        setSessionSheetOpen(false);
+      } else if (reviewSheetOpen) {
+        event.preventDefault();
+        setReviewSheetOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeTab, reviewSheetOpen, sessionSheetOpen]);
+
   const actionStateRef = useRef({
     isRecording: runtime.isRecording,
     busy,
@@ -308,6 +337,7 @@ export function RecorderPage() {
 
   useEffect(() => {
     setReviewWallClockMs(null);
+    setSelectionRange(null);
     setExternalSelectionRange(null);
     setStreamOverrideId(null);
   }, [currentSession?.sessionId]);
@@ -435,11 +465,29 @@ export function RecorderPage() {
 
   const handleStreamOptionsChange = useCallback(
     (opts: Array<{ streamId: string; displayLabel: string }>, nextActiveId: string | null) => {
-      setStreamOptions(opts);
+      setStreamOptions((prev) => {
+        if (
+          prev.length === opts.length &&
+          prev.every(
+            (item, idx) =>
+              item.streamId === opts[idx]?.streamId &&
+              item.displayLabel === opts[idx]?.displayLabel,
+          )
+        ) {
+          return prev;
+        }
+        return opts;
+      });
       setActiveStreamId(nextActiveId);
     },
     [],
   );
+
+  const handleReviewWallClockChange = useCallback((next: number | null) => {
+    setReviewWallClockMs((prev) =>
+      prev !== null && next !== null && Math.abs(next - prev) < 500 ? prev : next,
+    );
+  }, []);
 
   const handleOpenReviewSheet = useCallback((tab: ReviewSheetTab) => {
     setReviewSheetTab(tab);
@@ -452,7 +500,10 @@ export function RecorderPage() {
         className={styles.topStreamSelect}
         aria-label="切换显示流"
         value={activeStreamId ?? ''}
-        onChange={(e) => setStreamOverrideId(e.target.value)}
+        onChange={(e) => {
+          setPlaybackFocus(null);
+          setStreamOverrideId(e.target.value);
+        }}
       >
         {streamOptions.map((opt) => (
           <option key={opt.streamId} value={opt.streamId}>
@@ -510,7 +561,7 @@ export function RecorderPage() {
               diskFreeBytes={runtimeHealth?.diskFreeBytes}
               diskLowWarning={runtimeHealth?.diskLowWarning}
               onOpenStorageSettings={() => {
-                setSettingsNav('capture');
+                setSettingsNav('recording');
                 setActiveTab('settings');
               }}
               busy={busy}
@@ -604,7 +655,7 @@ export function RecorderPage() {
                     setActiveTab('settings');
                   }}
                   availableDisplays={availableDisplays}
-                  onCurrentWallClockChange={setReviewWallClockMs}
+                  onCurrentWallClockChange={reviewSheetOpen ? handleReviewWallClockChange : undefined}
                   onOpenReviewSheet={handleOpenReviewSheet}
                   externalSelectionRange={externalSelectionRange}
                   onTimelineSelectionChange={setSelectionRange}
@@ -627,6 +678,8 @@ export function RecorderPage() {
                     selectedSessionId={dashboard.selectedSessionId}
                     activeSessionId={dashboard.activeSession?.sessionId ?? null}
                     onSelectSession={(sessionId) => {
+                      setPlaybackFocus(null);
+                      setSelectionRange(null);
                       dashboard.selectSession(sessionId);
                       setShowIdleLaunchpad(false);
                       if (!isSelectionMode) setSessionSheetOpen(false);
@@ -655,12 +708,17 @@ export function RecorderPage() {
                       session={currentSession}
                       isRecording={runtime.isRecording}
                       enabled
+                      semanticEnabled={isSemanticRecordingEnabled(config)}
                       preWindowSeconds={config.defectPreWindowSeconds}
                       postWindowSeconds={config.defectPostWindowSeconds}
                       currentWallClockMs={reviewWallClockMs}
                       onPlaybackFocusChange={setPlaybackFocus}
                       onSelectRangeForExport={(range) => {
-                        setExternalSelectionRange(range);
+                        externalSelectionSeqRef.current += 1;
+                        setExternalSelectionRange({
+                          ...range,
+                          seq: externalSelectionSeqRef.current,
+                        });
                         showToast('已将缺陷时间窗设为导出选区');
                       }}
                       onError={setError}

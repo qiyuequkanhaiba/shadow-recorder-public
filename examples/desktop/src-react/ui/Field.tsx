@@ -36,23 +36,31 @@ export const Field = forwardRef<HTMLInputElement, FieldProps>(function Field(
   const autoId = useId();
   const controlId = id ?? autoId;
 
+  const isHorizontal = layout === 'horizontal';
+
   return (
     <div
       className={clsx(
         styles.field,
-        layout === 'horizontal' && styles.fieldRow,
+        isHorizontal && styles.fieldRow,
         className,
       )}
     >
-      {label || hint ? (
-        <div className={styles.labelGroup}>
-          {label ? (
-            <label htmlFor={controlId} className={styles.label}>
-              {label}
-            </label>
-          ) : null}
-          {hint ? <span className={styles.hint}>{hint}</span> : null}
-        </div>
+      {isHorizontal ? (
+        label || hint ? (
+          <div className={styles.labelGroup}>
+            {label ? (
+              <label htmlFor={controlId} className={styles.label}>
+                {label}
+              </label>
+            ) : null}
+            {hint ? <span className={styles.hint}>{hint}</span> : null}
+          </div>
+        ) : null
+      ) : label ? (
+        <label htmlFor={controlId} className={styles.label}>
+          {label}
+        </label>
       ) : null}
       <div className={styles.controlWrap}>
         {children ? (
@@ -69,6 +77,7 @@ export const Field = forwardRef<HTMLInputElement, FieldProps>(function Field(
           </>
         )}
       </div>
+      {!isHorizontal && hint ? <span className={styles.hint}>{hint}</span> : null}
       {error ? <span className={styles.error}>{error}</span> : null}
     </div>
   );
@@ -85,19 +94,15 @@ export const SelectField = forwardRef<HTMLSelectElement, SelectFieldProps>(
     const controlId = id ?? autoId;
     return (
       <div className={clsx(styles.field, className)}>
-        {label || hint ? (
-          <div className={styles.labelGroup}>
-            {label ? (
-              <label htmlFor={controlId} className={styles.label}>
-                {label}
-              </label>
-            ) : null}
-            {hint ? <span className={styles.hint}>{hint}</span> : null}
-          </div>
+        {label ? (
+          <label htmlFor={controlId} className={styles.label}>
+            {label}
+          </label>
         ) : null}
         <select ref={ref} id={controlId} className={styles.select} {...rest}>
           {children}
         </select>
+        {hint ? <span className={styles.hint}>{hint}</span> : null}
       </div>
     );
   },
@@ -114,17 +119,13 @@ export const TextareaField = forwardRef<HTMLTextAreaElement, TextareaFieldProps>
     const controlId = id ?? autoId;
     return (
       <div className={clsx(styles.field, className)}>
-        {label || hint ? (
-          <div className={styles.labelGroup}>
-            {label ? (
-              <label htmlFor={controlId} className={styles.label}>
-                {label}
-              </label>
-            ) : null}
-            {hint ? <span className={styles.hint}>{hint}</span> : null}
-          </div>
+        {label ? (
+          <label htmlFor={controlId} className={styles.label}>
+            {label}
+          </label>
         ) : null}
         <textarea ref={ref} id={controlId} className={styles.textarea} {...rest} />
+        {hint ? <span className={styles.hint}>{hint}</span> : null}
       </div>
     );
   },

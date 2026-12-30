@@ -232,176 +232,249 @@ export function CaptureSettingsSection(props: CaptureSettingsSectionProps) {
         </div>
 
         {topology && mode !== 'foreground_window' ? (
-          <div className={styles.subpanel}>
-            <div className={styles.subpanelHead}>
-              <div>
-                <strong className={styles.sectionTitle}>显示器拓扑图</strong>
-                <p className={styles.hintText}>
-                  点击对应显示器即可切换录制目标，坐标支持负向副屏空间。
-                </p>
+          mode === 'all_displays' ? (
+            <div className={styles.captureSplitGrid}>
+              <div className={styles.subpanel}>
+                <div className={styles.subpanelHead}>
+                  <div>
+                    <strong className={styles.sectionTitle}>显示器拓扑图</strong>
+                    <p className={styles.hintText}>
+                      点击对应显示器即可切换录制目标，坐标支持负向副屏空间。
+                    </p>
+                  </div>
+                  <Badge tone="neutral">{availableDisplays.length} 台在线</Badge>
+                </div>
+                <div className={styles.displayMapWrap}>
+                  <svg
+                    className={styles.displayMapSvg}
+                    viewBox={`0 0 ${topology.canvasW} ${topology.canvasH}`}
+                    role="img"
+                    aria-label="显示器物理布局与选中状态示意图"
+                  >
+                    {topology.items.map(({ display, x, y, width, height }) => {
+                      const selected = effectiveSelectedDisplayIds.includes(display.displayId);
+                      const titleText = `${display.label}${display.isPrimary ? ' · 主' : ''}`;
+                      const metaText = `${display.width}×${display.height} (${display.left},${display.top})`;
+                      return (
+                        <g
+                          key={display.displayId}
+                          className={clsx(
+                            styles.displayTile,
+                            selected && styles.displayTileSelected,
+                          )}
+                          role="button"
+                          tabIndex={0}
+                          aria-label={`选择显示器 ${display.label}`}
+                          aria-pressed={selected}
+                          onClick={() => handleMultiDisplayToggle(display.displayId)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault();
+                              handleMultiDisplayToggle(display.displayId);
+                            }
+                          }}
+                        >
+                          <rect
+                            x={x + 2}
+                            y={y + 2}
+                            width={Math.max(20, width - 4)}
+                            height={Math.max(20, height - 4)}
+                            rx={8}
+                            className={styles.displayTileRect}
+                          />
+                          <text
+                            x={x + width / 2}
+                            y={y + height / 2 - 4}
+                            textAnchor="middle"
+                            className={styles.displayTileLabel}
+                          >
+                            {titleText}
+                          </text>
+                          <text
+                            x={x + width / 2}
+                            y={y + height / 2 + 14}
+                            textAnchor="middle"
+                            className={styles.displayTileMeta}
+                          >
+                            {metaText}
+                          </text>
+                        </g>
+                      );
+                    })}
+                  </svg>
+                </div>
               </div>
-              <Badge tone="neutral">{availableDisplays.length} 台在线</Badge>
+
+              <div className={styles.subpanel}>
+                <div className={styles.subpanelHead}>
+                  <div>
+                    <strong className={styles.sectionTitle}>同时录制的显示器</strong>
+                    <p className={styles.hintText}>
+                      {props.displaysLoading
+                        ? '正在检测…'
+                        : availableDisplays.length > 0
+                          ? `已检测 ${availableDisplays.length} 台，可多选。`
+                          : '未检测到显示器。'}
+                    </p>
+                  </div>
+                  <Badge tone="neutral">
+                    {selectedDisplayIds.length > 0
+                      ? `已选 ${selectedDisplayIds.length} 台`
+                      : '默认全部'}
+                  </Badge>
+                </div>
+
+                <div className={styles.checkGrid}>
+                  {availableDisplays.length === 0 ? (
+                    <p className={styles.hintText}>当前未检测到可用显示器。</p>
+                  ) : (
+                    availableDisplays.map((display) => {
+                      const checked = effectiveSelectedDisplayIds.includes(display.displayId);
+                      return (
+                        <label
+                          key={display.displayId}
+                          className={clsx(styles.checkCard, checked && styles.checkCardActive)}
+                        >
+                          <input
+                            type="checkbox"
+                            className={styles.toggleInput}
+                            checked={checked}
+                            onChange={() => {
+                              handleMultiDisplayToggle(display.displayId);
+                            }}
+                          />
+                          <span className={styles.toggleCopy}>
+                            <strong className={styles.toggleTitle}>
+                              {formatDisplayLabel(display)}
+                            </strong>
+                            <small className={styles.toggleSub}>
+                              {formatDisplayMeta(display)}
+                            </small>
+                          </span>
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+
+                <div className={styles.actionRow}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={availableDisplays.length === 0}
+                    onClick={() => {
+                      applyMultiDisplaySelection(allDisplayIds);
+                    }}
+                  >
+                    全选
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={!primaryDisplayId}
+                    onClick={() => {
+                      applyMultiDisplaySelection(primaryDisplayId ? [primaryDisplayId] : []);
+                    }}
+                  >
+                    仅主屏
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={selectedDisplayIds.length === 0}
+                    onClick={() => {
+                      applyMultiDisplaySelection([]);
+                    }}
+                  >
+                    默认全部
+                  </Button>
+                </div>
+              </div>
             </div>
-            <div className={styles.displayMapWrap}>
-              <svg
-                className={styles.displayMapSvg}
-                viewBox={`0 0 ${topology.canvasW} ${topology.canvasH}`}
-                role="img"
-                aria-label="显示器物理布局与选中状态示意图"
-              >
-                {topology.items.map(({ display, x, y, width, height }) => {
-                  const selected =
-                    mode === 'all_displays'
-                      ? effectiveSelectedDisplayIds.includes(display.displayId)
-                      : display.displayId === singleTargetDisplayId;
-                  const titleText = `${display.label}${display.isPrimary ? ' · 主' : ''}`;
-                  const metaText = `${display.width}×${display.height} (${display.left},${display.top})`;
-                  return (
-                    <g
-                      key={display.displayId}
-                      className={clsx(
-                        styles.displayTile,
-                        selected && styles.displayTileSelected,
-                      )}
-                      role="button"
-                      tabIndex={0}
-                      aria-label={`选择显示器 ${display.label}`}
-                      aria-pressed={selected}
-                      onClick={() => {
-                        if (mode === 'all_displays') {
-                          handleMultiDisplayToggle(display.displayId);
-                        } else {
-                          handleSingleDisplayChange(display.displayId);
-                        }
-                      }}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter' || event.key === ' ') {
-                          event.preventDefault();
-                          if (mode === 'all_displays') {
-                            handleMultiDisplayToggle(display.displayId);
-                          } else {
+          ) : (
+            <div className={styles.subpanel}>
+              <div className={styles.subpanelHead}>
+                <div>
+                  <strong className={styles.sectionTitle}>显示器拓扑图</strong>
+                  <p className={styles.hintText}>
+                    点击对应显示器即可切换录制目标，坐标支持负向副屏空间。
+                  </p>
+                </div>
+                <Badge tone="neutral">{availableDisplays.length} 台在线</Badge>
+              </div>
+              <div className={styles.displayMapWrap}>
+                <svg
+                  className={styles.displayMapSvg}
+                  viewBox={`0 0 ${topology.canvasW} ${topology.canvasH}`}
+                  role="img"
+                  aria-label="显示器物理布局与选中状态示意图"
+                >
+                  {topology.items.map(({ display, x, y, width, height }) => {
+                    const selected = display.displayId === singleTargetDisplayId;
+                    const titleText = `${display.label}${display.isPrimary ? ' · 主' : ''}`;
+                    const metaText = `${display.width}×${display.height} (${display.left},${display.top})`;
+                    return (
+                      <g
+                        key={display.displayId}
+                        className={clsx(
+                          styles.displayTile,
+                          selected && styles.displayTileSelected,
+                        )}
+                        role="button"
+                        tabIndex={0}
+                        aria-label={`选择显示器 ${display.label}`}
+                        aria-pressed={selected}
+                        onClick={() => handleSingleDisplayChange(display.displayId)}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter' || event.key === ' ') {
+                            event.preventDefault();
                             handleSingleDisplayChange(display.displayId);
                           }
-                        }
-                      }}
-                    >
-                      <rect
-                        x={x + 2}
-                        y={y + 2}
-                        width={Math.max(20, width - 4)}
-                        height={Math.max(20, height - 4)}
-                        rx={8}
-                        className={styles.displayTileRect}
-                      />
-                      <text
-                        x={x + width / 2}
-                        y={y + height / 2 - 4}
-                        textAnchor="middle"
-                        className={styles.displayTileLabel}
+                        }}
                       >
-                        {titleText}
-                      </text>
-                      <text
-                        x={x + width / 2}
-                        y={y + height / 2 + 14}
-                        textAnchor="middle"
-                        className={styles.displayTileMeta}
-                      >
-                        {metaText}
-                      </text>
-                    </g>
-                  );
-                })}
-              </svg>
+                        <rect
+                          x={x + 2}
+                          y={y + 2}
+                          width={Math.max(20, width - 4)}
+                          height={Math.max(20, height - 4)}
+                          rx={8}
+                          className={styles.displayTileRect}
+                        />
+                        <text
+                          x={x + width / 2}
+                          y={y + height / 2 - 4}
+                          textAnchor="middle"
+                          className={styles.displayTileLabel}
+                        >
+                          {titleText}
+                        </text>
+                        <text
+                          x={x + width / 2}
+                          y={y + height / 2 + 14}
+                          textAnchor="middle"
+                          className={styles.displayTileMeta}
+                        >
+                          {metaText}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </svg>
+              </div>
             </div>
-          </div>
-        ) : null}
-
-        {mode === 'all_displays' ? (
+          )
+        ) : mode === 'all_displays' ? (
           <div className={styles.subpanel}>
             <div className={styles.subpanelHead}>
               <div>
                 <strong className={styles.sectionTitle}>同时录制的显示器</strong>
                 <p className={styles.hintText}>
-                  {props.displaysLoading
-                    ? '正在检测…'
-                    : availableDisplays.length > 0
-                      ? `已检测 ${availableDisplays.length} 台，可多选。`
-                      : '未检测到显示器。'}
+                  {props.displaysLoading ? '正在检测…' : '未检测到显示器。'}
                 </p>
               </div>
-              <Badge tone="neutral">
-                {selectedDisplayIds.length > 0
-                  ? `已选 ${selectedDisplayIds.length} 台`
-                  : '默认全部'}
-              </Badge>
+              <Badge tone="neutral">默认全部</Badge>
             </div>
-
-            <div className={styles.checkGrid}>
-              {availableDisplays.length === 0 ? (
-                <p className={styles.hintText}>当前未检测到可用显示器。</p>
-              ) : (
-                availableDisplays.map((display) => {
-                  const checked = effectiveSelectedDisplayIds.includes(display.displayId);
-                  return (
-                    <label
-                      key={display.displayId}
-                      className={clsx(styles.checkCard, checked && styles.checkCardActive)}
-                    >
-                      <input
-                        type="checkbox"
-                        className={styles.toggleInput}
-                        checked={checked}
-                        onChange={() => {
-                          handleMultiDisplayToggle(display.displayId);
-                        }}
-                      />
-                      <span className={styles.toggleCopy}>
-                        <strong className={styles.toggleTitle}>
-                          {formatDisplayLabel(display)}
-                        </strong>
-                        <small className={styles.toggleSub}>
-                          {formatDisplayMeta(display)}
-                        </small>
-                      </span>
-                    </label>
-                  );
-                })
-              )}
-            </div>
-
-            <div className={styles.actionRow}>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={availableDisplays.length === 0}
-                onClick={() => {
-                  applyMultiDisplaySelection(allDisplayIds);
-                }}
-              >
-                全选
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={!primaryDisplayId}
-                onClick={() => {
-                  applyMultiDisplaySelection(primaryDisplayId ? [primaryDisplayId] : []);
-                }}
-              >
-                仅主屏
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={selectedDisplayIds.length === 0}
-                onClick={() => {
-                  applyMultiDisplaySelection([]);
-                }}
-              >
-                默认全部
-              </Button>
-            </div>
+            <p className={styles.hintText}>当前未检测到可用显示器。</p>
           </div>
         ) : null}
 

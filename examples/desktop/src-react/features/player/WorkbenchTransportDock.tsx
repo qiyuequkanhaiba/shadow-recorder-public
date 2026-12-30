@@ -12,7 +12,11 @@ import {
 import type { TestSessionTimelineEvent } from '../../../types/contracts';
 import type { ContinuousPlaybackSegment } from '../../components/StudioTimelineDock';
 import { clampNumber, formatClock } from './coordinate-mapping';
-import { isUserOperationEvent } from './timeline-geometry';
+import {
+  isDefectTimelineEvent,
+  isUserOperationEvent,
+  mapOccurredAtToPlaybackMs,
+} from './timeline-geometry';
 import styles from './Workbench.module.css';
 
 export type WorkbenchTransportDockProps = {
@@ -53,20 +57,14 @@ export type WorkbenchTransportDockProps = {
   onToggleFullscreen: () => void;
 };
 
-function wallToPlaybackMs(
-  wallMs: number,
-  segments: ContinuousPlaybackSegment[],
-): number | null {
-  if (segments.length === 0) return null;
-  const exact = segments.find((s) => wallMs >= s.startedAtMs && wallMs <= s.endedAtMs);
-  if (exact) {
-    return exact.accumulatedStartMs + clampNumber(wallMs - exact.startedAtMs, 0, Math.max(exact.durationMs, 0));
-  }
-  const first = segments[0]!;
-  if (wallMs < first.startedAtMs) return 0;
-  const last = segments.at(-1)!;
-  return last.accumulatedEndMs;
-}
+const RIBBON_CLUSTER_GAP_PCT = 2.4;
+const RIBBON_DOT_EDGE_PCT = 1.2;
+
+type RibbonActionCluster = {
+  events: TestSessionTimelineEvent[];
+  playbackMs: number;
+  pct: number;
+};
 
 export function WorkbenchTransportDock(props: WorkbenchTransportDockProps) {
   const {
@@ -85,28 +83,47 @@ export function WorkbenchTransportDock(props: WorkbenchTransportDockProps) {
 
   const ribbonMarkers = useMemo(() => {
     if (totalDurationMs <= 0 || segments.length === 0) {
-      return { actions: [], defects: [] };
+      return { actions: [] as RibbonActionCluster[], defects: [] };
     }
-    const actions: Array<{ event: TestSessionTimelineEvent; playbackMs: number; pct: number }> = [];
+    const rawActions: Array<{ event: TestSessionTimelineEvent; playbackMs: number; rawPct: number }> = [];
     const defects: Array<{ event: TestSessionTimelineEvent; playbackMs: number; leftPct: number; widthPct: number }> = [];
 
     for (const ev of events) {
-      const pb = wallToPlaybackMs(ev.occurredAtMs, segments);
+      const pb = mapOccurredAtToPlaybackMs(ev.occurredAtMs, segments);
       if (pb === null) continue;
-      if (ev.eventType === 'defect_marked') {
+      if (isDefectTimelineEvent(ev)) {
         const start = Math.max(0, pb - preMs);
         const end = Math.min(totalDurationMs, pb + postMs);
+        const rawLeftPct = (start / totalDurationMs) * 100;
+        const widthPct = Math.min(100, Math.max(2, ((end - start) / totalDurationMs) * 100));
+        const leftPct = clampNumber(rawLeftPct, 0, Math.max(0, 100 - widthPct));
         defects.push({
           event: ev,
           playbackMs: pb,
-          leftPct: (start / totalDurationMs) * 100,
-          widthPct: Math.max(3, ((end - start) / totalDurationMs) * 100),
+          leftPct,
+          widthPct,
         });
       } else if (isUserOperationEvent(ev)) {
-        actions.push({
+        rawActions.push({
           event: ev,
           playbackMs: pb,
-          pct: clampNumber((pb / totalDurationMs) * 100, 0, 100),
+          rawPct: clampNumber((pb / totalDurationMs) * 100, 0, 100),
+        });
+      }
+    }
+
+    rawActions.sort((a, b) => a.playbackMs - b.playbackMs);
+    const actions: RibbonActionCluster[] = [];
+    for (const item of rawActions) {
+      const prev = actions[actions.length - 1];
+      const clampedPct = clampNumber(item.rawPct, RIBBON_DOT_EDGE_PCT, 100 - RIBBON_DOT_EDGE_PCT);
+      if (prev && Math.abs(clampedPct - prev.pct) < RIBBON_CLUSTER_GAP_PCT) {
+        prev.events.push(item.event);
+      } else {
+        actions.push({
+          events: [item.event],
+          playbackMs: item.playbackMs,
+          pct: clampedPct,
         });
       }
     }
@@ -403,21 +420,27 @@ export function WorkbenchTransportDock(props: WorkbenchTransportDockProps) {
           />
         ))}
 
-        {ribbonMarkers.actions.map((a) => (
-          <button
-            key={a.event.eventId}
-            type="button"
-            data-ribbon-interactive=""
-            className={styles.ribbonDot}
-            style={{ left: `${a.pct}%` }}
-            title={a.event.title || a.event.action || '用户操作'}
-            onClick={(e) => {
-              e.stopPropagation();
-              props.onSeekToMs?.(a.playbackMs);
-              props.onSelectAction?.(a.event, a.playbackMs);
-            }}
-          />
-        ))}
+        {ribbonMarkers.actions.map((cluster) => {
+          const primary = cluster.events[0]!;
+          const title = cluster.events.length > 1
+            ? `${cluster.events.length} 次连续操作 · ${formatClock(cluster.playbackMs)}`
+            : `${primary.title || primary.action || '用户操作'} · ${formatClock(cluster.playbackMs)}`;
+          return (
+            <button
+              key={primary.eventId}
+              type="button"
+              data-ribbon-interactive=""
+              className={styles.ribbonDot}
+              style={{ left: `${cluster.pct}%` }}
+              title={title}
+              onClick={(e) => {
+                e.stopPropagation();
+                props.onSeekToMs?.(cluster.playbackMs);
+                props.onSelectAction?.(primary, cluster.playbackMs);
+              }}
+            />
+          );
+        })}
 
         <div
           className={styles.ribbonPlayhead}

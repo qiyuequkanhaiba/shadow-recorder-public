@@ -9,6 +9,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { DEFAULT_CONFIG } from '../../src-react/lib/tuning-advisor';
 import { STUDIO_SEGMENT_LIMIT } from '../../src-react/lib/studio-segment-window';
 import { RecorderPlaybackStage } from '../../src-react/components/RecorderPlaybackStage';
+import { WorkbenchTransportDock } from '../../src-react/features/player/WorkbenchTransportDock';
 import { HistorySessionPanel } from '../../src-react/features/evidence/HistorySessionPanel';
 import { normalizeOperationRecord } from '../../src-react/lib/operation-adapter';
 import { RecorderPage } from '../../src-react/pages/RecorderPage';
@@ -650,12 +651,73 @@ async function testEvidenceDualPaneLinkedReviewKeepsVideoMounted(): Promise<void
   cleanup();
 }
 
+async function testRibbonClustersAdjacentActionsAndSkipsTailEvents(): Promise<void> {
+  const seg = {
+    ...createMockVideoSegment({
+      segmentId: 'seg-ribbon-1',
+      sessionId: 'session-ribbon',
+      startedAtMs: 1000,
+      endedAtMs: 101_000,
+      durationMs: 100_000,
+    }),
+    accumulatedStartMs: 0,
+    accumulatedEndMs: 100_000,
+  };
+  const { container } = render(
+    React.createElement(WorkbenchTransportDock, {
+      hasSegments: true,
+      isPlaybackRunning: false,
+      playbackRate: 1,
+      globalPlaybackMs: 50_000,
+      totalDurationMs: 100_000,
+      playbackProgressPct: 50,
+      canMarkQuickDefect: true,
+      isQuickDefectPending: false,
+      isFullscreen: false,
+      continuousSegments: [seg],
+      timelineEvents: [
+        { eventId: 'ev-1', sessionId: 'session-ribbon', eventType: 'step_captured', occurredAtMs: 99_200, title: '点击 A' } as any,
+        { eventId: 'ev-2', sessionId: 'session-ribbon', eventType: 'step_captured', occurredAtMs: 99_800, title: '点击 B' } as any,
+        { eventId: 'ev-3', sessionId: 'session-ribbon', eventType: 'step_captured', occurredAtMs: 100_500, title: '点击 C' } as any,
+        { eventId: 'ev-out', sessionId: 'session-ribbon', eventType: 'step_captured', occurredAtMs: 120_000, title: '越界事件' } as any,
+        { eventId: 'ev-mid', sessionId: 'session-ribbon', eventType: 'step_captured', occurredAtMs: 40_000, title: '中间操作' } as any,
+        { eventId: 'def-end', sessionId: 'session-ribbon', eventType: 'defect_marked', occurredAtMs: 100_800, title: '结尾缺陷' } as any,
+      ],
+      preWindowSeconds: 0,
+      postWindowSeconds: 0,
+      onSeekByDelta: () => {},
+      onTogglePlayback: () => {},
+      onFrameStep: () => {},
+      onCyclePlaybackRate: () => {},
+      onSeekBarInput: () => {},
+      onSetInPoint: () => {},
+      onSetOutPoint: () => {},
+      onQuickDefect: () => {},
+      onToggleFullscreen: () => {},
+    }),
+  );
+  const buttons = Array.from(container.querySelectorAll('button[data-ribbon-interactive]'));
+  const dots = buttons.filter((el) => (el.getAttribute('title') || '').includes('操作'));
+  const defects = buttons.filter((el) => (el.getAttribute('title') || '').includes('结尾缺陷'));
+  assert.equal(dots.length, 2, 'closely spaced tail events should cluster into 1 dot and out-of-range event should be skipped');
+  assert.match(dots[0]!.getAttribute('title') || '', /中间操作/);
+  assert.match(dots[1]!.getAttribute('title') || '', /3 次连续操作/);
+  assert.equal(dots[1]!.getAttribute('style'), 'left: 98.2%;');
+  assert.equal(defects.length, 1);
+  const leftMatch = defects[0]!.getAttribute('style')?.match(/left:\s*([\d.]+)%/);
+  const widthMatch = defects[0]!.getAttribute('style')?.match(/width:\s*([\d.]+)%/);
+  assert.ok(leftMatch && widthMatch);
+  assert.ok(Number(leftMatch[1]) + Number(widthMatch[1]) <= 100.001, 'defect bar must not overflow right track edge');
+  cleanup();
+}
+
 async function main(): Promise<void> {
   await testWorkbenchPlayerStates();
   await testReviewPlayerStates();
   await testReviewPlayerSegmentPlaybackRangeLimitAndErrorReset();
   await testReviewPlayerPrevNextResumeAndEmptyReset();
   await testEvidenceDualPaneLinkedReviewKeepsVideoMounted();
+  await testRibbonClustersAdjacentActionsAndSkipsTailEvents();
   console.log('[ui-behavior:player-states] PASS');
   process.exit(0);
 }

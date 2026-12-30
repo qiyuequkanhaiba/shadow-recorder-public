@@ -134,6 +134,12 @@ export function restoreAllPinnedClickThrough(): number {
     pinClickThrough.delete(id);
     if (win && !win.isDestroyed()) {
       win.setIgnoreMouseEvents(false);
+      if (!win.webContents.isDestroyed()) {
+        void win.webContents.executeJavaScript(
+          "document.body.classList.remove('is-through'); if (typeof showHud === 'function') showHud('已恢复操作');",
+          true,
+        ).catch(() => {});
+      }
       restored += 1;
     }
   }

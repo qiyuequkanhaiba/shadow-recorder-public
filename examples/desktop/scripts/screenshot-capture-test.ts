@@ -663,6 +663,9 @@ function run(): void {
   }
   assert.match(html, /id="start-hint"/);
   assert.doesNotMatch(html, /#dim\s*\{[^}]*var\(--bg-overlay/);
+  assert.match(html, /function clearActiveToolUi/);
+  assert.match(html, /overChrome/);
+  assert.match(session, /document\.body\.classList\.remove\('is-through'\)/);
 
   console.log('[screenshot-capture-test] PASS');
 }

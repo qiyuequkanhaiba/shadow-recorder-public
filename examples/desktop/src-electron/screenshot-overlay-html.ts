@@ -226,6 +226,12 @@ ${OVERLAY_THEME_CSS}
       return end;
     }
 
+    function clearActiveToolUi() {
+      for (const item of tools.querySelectorAll('[data-tool]')) {
+        item.dataset.active = 'false';
+      }
+    }
+
     function setActiveToolUi(nextTool) {
       tool = nextTool;
       if (loupe && frozen && tool !== 'eyedropper') {
@@ -938,6 +944,7 @@ ${OVERLAY_THEME_CSS}
         pixelHeight: result.pixelHeight,
       });
       chrome.hidden = false;
+      setActiveToolUi(tool);
       hint.textContent = 'Enter 复制 · Ctrl+S 保存 · 双击复制 · Ctrl+Z 撤销 · Esc 取消';
       placeChrome();
       return new Promise((resolve) => {
@@ -1159,9 +1166,14 @@ ${OVERLAY_THEME_CSS}
           loupe.hidden = true;
         }
       } else if (!frozen && backdropReady && backdropCtx) {
-        const scaleX = backdropCanvas.width / Math.max(1, window.innerWidth);
-        const scaleY = backdropCanvas.height / Math.max(1, window.innerHeight);
-        updateLoupe(event.clientX, event.clientY, backdropCanvas, backdropCtx, event.clientX * scaleX, event.clientY * scaleY, 'C 复制色值 · 方向键微调');
+        const allowAdjustLoupe = !adjusting || (adjustDrag && adjustDrag.kind !== 'move');
+        if (allowAdjustLoupe && !event.overChrome) {
+          const scaleX = backdropCanvas.width / Math.max(1, window.innerWidth);
+          const scaleY = backdropCanvas.height / Math.max(1, window.innerHeight);
+          updateLoupe(event.clientX, event.clientY, backdropCanvas, backdropCtx, event.clientX * scaleX, event.clientY * scaleY, 'C 复制色值 · 方向键微调');
+        } else if (loupe) {
+          loupe.hidden = true;
+        }
       }
 
       if (frozen && drawStart) {
@@ -1221,6 +1233,7 @@ ${OVERLAY_THEME_CSS}
         clientY: event.clientY,
         buttons: event.buttons,
         shiftKey: event.shiftKey,
+        overChrome: Boolean(event.target && event.target.closest && event.target.closest('#chrome')),
       };
       if (moveRafId !== null) return;
       moveRafId = requestAnimationFrame(() => {
@@ -1303,9 +1316,11 @@ ${OVERLAY_THEME_CSS}
       if (backdropReady && !pending) {
         adjusting = true;
         adjustedRect = Object.assign({}, rect);
+        if (loupe) loupe.hidden = true;
+        clearActiveToolUi();
         paint(adjustedRect);
         chrome.hidden = false;
-        hint.textContent = '拖拽边框调整选区 · 方向键 1px 微调 · 双击或 Enter 复制 · Esc 取消';
+        hint.textContent = '拖拽边框调整选区 · 方向键 1px 微调 · 按 1-9 直接标注 · 双击或 Enter 复制 · Esc 取消';
         placeChrome();
         return;
       }
@@ -1348,7 +1363,21 @@ ${OVERLAY_THEME_CSS}
         await api.copyColor(lastHoverHex);
         return;
       }
+      const keyMap = {
+        v: 'select', V: 'select',
+        '1': 'rect', '2': 'ellipse', '3': 'line', '4': 'arrow', '5': 'pen',
+        '6': 'highlighter', '7': 'text', '8': 'step', '9': 'spotlight',
+        m: 'mosaic', M: 'mosaic', b: 'blur', B: 'blur', x: 'censor', X: 'censor',
+        i: 'eyedropper', I: 'eyedropper',
+      };
       if (adjusting && !frozen && adjustedRect) {
+        if (!event.ctrlKey && !event.metaKey && !event.altKey && keyMap[event.key]) {
+          event.preventDefault();
+          const nextTool = keyMap[event.key];
+          if (!(await ensureFrozenForAction())) return;
+          setActiveToolUi(nextTool);
+          return;
+        }
         const step = event.shiftKey ? 10 : 1;
         if (event.key === 'ArrowLeft') { event.preventDefault(); adjustedRect = applyAdjust(adjustedRect, 'move', -step, 0, false); paint(adjustedRect); return; }
         if (event.key === 'ArrowRight') { event.preventDefault(); adjustedRect = applyAdjust(adjustedRect, 'move', step, 0, false); paint(adjustedRect); return; }
@@ -1377,13 +1406,6 @@ ${OVERLAY_THEME_CSS}
         renderAll();
         return;
       }
-      const keyMap = {
-        v: 'select', V: 'select',
-        '1': 'rect', '2': 'ellipse', '3': 'line', '4': 'arrow', '5': 'pen',
-        '6': 'highlighter', '7': 'text', '8': 'step', '9': 'spotlight',
-        m: 'mosaic', M: 'mosaic', b: 'blur', B: 'blur', x: 'censor', X: 'censor',
-        i: 'eyedropper', I: 'eyedropper',
-      };
       if (!event.ctrlKey && !event.metaKey && !event.altKey && keyMap[event.key]) {
         event.preventDefault();
         setActiveToolUi(keyMap[event.key]);
